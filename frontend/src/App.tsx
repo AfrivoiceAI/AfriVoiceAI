@@ -257,10 +257,22 @@ function AuthScreen({
   }, [resetToken]);
 
   async function beginRecoveryWithQuestion() {
-    const response = await api<{ question: string }>('/auth/recovery-question', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
+    const response = await api<{ question: string | null; available: boolean }>(
+      '/auth/recovery-question',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      },
+    );
+    if (!response.available || !response.question) {
+      // Deliberately generic: do not reveal whether the email exists.
+      setSuccess(
+        'If an account exists for this email with a recovery question, continue below. Otherwise, request an email reset link.',
+      );
+      setRecoveryPrompt('');
+      setMode('forgot');
+      return;
+    }
     setRecoveryPrompt(response.question);
     setMode('question');
   }

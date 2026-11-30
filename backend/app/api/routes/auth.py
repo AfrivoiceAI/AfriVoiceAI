@@ -93,9 +93,11 @@ def get_recovery_question(data:RecoveryQuestionLookupIn):
         {'email':data.email.lower()},
         {'recovery_question':1,'recovery_answer_hash':1},
     )
-    if not account or not account.get('recovery_question') or not account.get('recovery_answer_hash'):
-        raise HTTPException(404,'No recovery question is set for this account. Use email reset instead.')
-    return {'question':account['recovery_question']}
+    if account and account.get('recovery_question') and account.get('recovery_answer_hash'):
+        return {'question':account['recovery_question'],'available':True}
+    # Generic response: never reveal whether the email is registered,
+    # whether a recovery question exists, or whether the account exists at all.
+    return {'question':None,'available':False}
 
 @router.post('/reset-password-question')
 def reset_password_with_question(data:RecoveryQuestionResetIn):

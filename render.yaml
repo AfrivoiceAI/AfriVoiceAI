@@ -17,7 +17,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: FRONTEND_URL
-        value: https://afrivoice-ai-9mzt.onrender.com
+        value: https://afri-voice-ai.vercel.app
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

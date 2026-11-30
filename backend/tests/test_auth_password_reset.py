@@ -111,7 +111,33 @@ class PasswordResetTests(unittest.TestCase):
                 RecoveryQuestionLookupIn(email="creator@example.com")
             )
 
-        self.assertEqual(result, {"question": "What was my first creative project?"})
+        self.assertEqual(
+            result,
+            {"question": "What was my first creative project?", "available": True},
+        )
+
+    def test_recovery_question_does_not_reveal_unknown_email(self):
+        with patch.object(auth, "db", SimpleNamespace(users=FakeUsers())):
+            result = auth.get_recovery_question(
+                RecoveryQuestionLookupIn(email="unknown@example.com")
+            )
+
+        self.assertEqual(result, {"question": None, "available": False})
+
+    def test_recovery_question_does_not_reveal_missing_question(self):
+        users = FakeUsers(
+            {
+                "_id": ObjectId(),
+                "email": "creator@example.com",
+                "password_hash": auth.hash_password("account-password"),
+            }
+        )
+        with patch.object(auth, "db", SimpleNamespace(users=users)):
+            result = auth.get_recovery_question(
+                RecoveryQuestionLookupIn(email="creator@example.com")
+            )
+
+        self.assertEqual(result, {"question": None, "available": False})
 
     def test_existing_user_can_enroll_after_password_check(self):
         user = {
