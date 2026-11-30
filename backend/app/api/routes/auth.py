@@ -58,15 +58,15 @@ def send_password_reset_email(email:str,token:str):
 @router.post('/register')
 def register(data:RegisterIn):
     question,answer=validate_recovery_fields(data.recovery_question,data.recovery_answer)
-    doc={'email':data.email.lower(),'display_name':data.display_name.strip(),'password_hash':hash_password(data.password),'recovery_question':question,'recovery_answer_hash':hash_password(answer),'tier':'free','usage_month':datetime.now(timezone.utc).strftime('%Y-%m'),'usage_count':0,'consent':{'platform_use':False,'evaluation':False,'model_training':False},'created_at':datetime.now(timezone.utc)}
+    doc={'email':data.email.lower(),'display_name':data.display_name.strip(),'password_hash':hash_password(data.password),'recovery_question':question,'recovery_answer_hash':hash_password(answer),'tier':'free','usage_month':datetime.now(timezone.utc).strftime('%Y-%m'),'usage_count':0,'token_version':0,'consent':{'platform_use':False,'evaluation':False,'model_training':False},'created_at':datetime.now(timezone.utc)}
     try: res=db.users.insert_one(doc)
     except DuplicateKeyError: raise HTTPException(409,'An account with this email already exists')
-    uid=str(res.inserted_id); return {'access_token':create_access_token(uid),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
+    uid=str(res.inserted_id); return {'access_token':create_access_token(uid,0),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
 @router.post('/login')
 def login(data:LoginIn):
     u=db.users.find_one({'email':data.email.lower()})
     if not u or not verify_password(data.password,u['password_hash']): raise HTTPException(401,'Incorrect email or password')
-    uid=str(u['_id']); return {'access_token':create_access_token(uid),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
+    uid=str(u['_id']); return {'access_token':create_access_token(uid,u.get('token_version',0)),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
 
 @router.put('/recovery-question')
 def set_recovery_question(data:RecoveryQuestionSetupIn,user=Depends(current_user)):
@@ -146,6 +146,7 @@ def reset_password_with_question(data:RecoveryQuestionResetIn):
             ],
         },
         {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
          '$unset':{
              'password_reset_token_hash':'',
              'password_reset_expires_at':'',
@@ -198,6 +199,7 @@ def reset_password(data:PasswordResetIn):
             'password_reset_expires_at':{'$gt':now},
         },
         {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
          '$unset':{'password_reset_token_hash':'','password_reset_expires_at':''}},
     )
     if result.matched_count == 0:

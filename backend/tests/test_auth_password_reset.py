@@ -321,6 +321,43 @@ class PasswordResetTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 400)
         self.assertNotIn("password_hash", user)
 
+    def test_reset_password_bumps_token_version(self):
+        token = "single-use-reset-token"
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        user = {
+            "_id": ObjectId(),
+            "email": "creator@example.com",
+            "password_hash": auth.hash_password("old-password"),
+            "token_version": 3,
+            "password_reset_token_hash": token_hash,
+            "password_reset_expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
+        }
+
+        with patch.object(auth, "db", SimpleNamespace(users=FakeUsers(user))):
+            auth.reset_password(PasswordResetIn(token=token, password="new-password"))
+
+        self.assertEqual(user["token_version"], 4)
+
+    def test_question_reset_bumps_token_version(self):
+        user = {
+            "_id": ObjectId(),
+            "email": "creator@example.com",
+            "password_hash": auth.hash_password("old-password"),
+            "recovery_question": "What was my first creative project?",
+            "recovery_answer_hash": auth.hash_password("purple mango sunrise"),
+            "token_version": 1,
+        }
+        with patch.object(auth, "db", SimpleNamespace(users=FakeUsers(user))):
+            auth.reset_password_with_question(
+                RecoveryQuestionResetIn(
+                    email="creator@example.com",
+                    answer="purple mango sunrise",
+                    password="new-password",
+                )
+            )
+
+        self.assertEqual(user["token_version"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
