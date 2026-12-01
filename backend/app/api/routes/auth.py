@@ -6,7 +6,9 @@ import ssl
 from datetime import datetime,timedelta,timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Request
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 from app.db.mongo import db
@@ -23,6 +25,7 @@ from app.models.schemas import (
 from app.core.security import hash_password,verify_password,create_access_token
 from app.core.config import settings
 router=APIRouter(prefix='/auth',tags=['authentication'])
+limiter=Limiter(key_func=get_remote_address,default_limits=[])
 logger=logging.getLogger(__name__)
 RECOVERY_ATTEMPT_LIMIT=5
 RECOVERY_LOCK_MINUTES=15
@@ -62,8 +65,10 @@ def register(data:RegisterIn):
     try: res=db.users.insert_one(doc)
     except DuplicateKeyError: raise HTTPException(409,'An account with this email already exists')
     uid=str(res.inserted_id); return {'access_token':create_access_token(uid,0),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
+
+@limiter.limit("10/minute")
 @router.post('/login')
-def login(data:LoginIn):
+def login(request:Request,data:LoginIn):
     u=db.users.find_one({'email':data.email.lower()})
     if not u or not verify_password(data.password,u['password_hash']): raise HTTPException(401,'Incorrect email or password')
     uid=str(u['_id']); return {'access_token':create_access_token(uid,u.get('token_version',0)),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
@@ -87,8 +92,9 @@ def set_recovery_question(data:RecoveryQuestionSetupIn,user=Depends(current_user
     )
     return {'has_recovery_question':True}
 
+@limiter.limit("10/minute")
 @router.post('/recovery-question')
-def get_recovery_question(data:RecoveryQuestionLookupIn):
+def get_recovery_question(request:Request,data:RecoveryQuestionLookupIn):
     account=db.users.find_one(
         {'email':data.email.lower()},
         {'recovery_question':1,'recovery_answer_hash':1},
@@ -99,8 +105,9 @@ def get_recovery_question(data:RecoveryQuestionLookupIn):
     # whether a recovery question exists, or whether the account exists at all.
     return {'question':None,'available':False}
 
+@limiter.limit("5/minute")
 @router.post('/reset-password-question')
-def reset_password_with_question(data:RecoveryQuestionResetIn):
+def reset_password_with_question(request:Request,data:RecoveryQuestionResetIn):
     account=db.users.find_one({'email':data.email.lower()})
     if not account or not account.get('recovery_answer_hash'):
         raise HTTPException(400,'Recovery details are invalid.')
@@ -158,8 +165,9 @@ def reset_password_with_question(data:RecoveryQuestionResetIn):
         raise HTTPException(400,'Recovery details are invalid.')
     return {'message':'Password reset successfully. You can now sign in.'}
 
+@limiter.limit("5/minute")
 @router.post('/forgot-password')
-def forgot_password(data:PasswordResetRequestIn):
+def forgot_password(request:Request,data:PasswordResetRequestIn):
     if not settings.smtp_host or not settings.smtp_from_email:
         raise HTTPException(503,'Password reset email is not configured. Set SMTP_HOST and SMTP_FROM_EMAIL.')
     if bool(settings.smtp_username)!=bool(settings.smtp_password):
