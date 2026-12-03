@@ -37,7 +37,7 @@ FastAPI on Render ───── MongoDB Atlas
 
 The browser never receives an AI provider key. The API owns model credentials and calls providers server-side.
 
-## Local development
+## Local development Guide
 
 ### Prerequisites
 
