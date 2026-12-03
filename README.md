@@ -117,7 +117,7 @@ The backend reads environment variables using `backend/app/core/config.py`. `.en
 | `JWT_SECRET` | Signs access tokens | Replace the development placeholder; never expose or commit |
 | `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Token lifetime | `1440` |
-| `FRONTEND_URL` | Frontend base URL used in password reset links | `http://localhost:5173` locally |
+| `FRONTEND_URL` | Frontend base URL used in password reset links | `http://localhost:5173`,`https://afri-voice-ai.vercel.app/` |
 | `SMTP_HOST`, `SMTP_PORT` | SMTP server for legacy password reset email | Host required; port defaults to `587` with STARTTLS |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login | Set both or leave both empty |
 | `SMTP_FROM_EMAIL` | Sender address for email reset fallback | Required to enable email reset |
