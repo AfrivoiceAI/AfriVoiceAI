@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, EmailStr, Field
 from typing import Literal
 
@@ -42,13 +41,14 @@ class RecoveryQuestionSetupIn(BaseModel):
 
 
 class GenerationIn(BaseModel):
-    kind: Literal['text', 'speech', 'image']
+    kind: Literal['text', 'speech', 'image', 'video']
     prompt: str = Field(min_length=1, max_length=5000)
     language: Literal['en-NG', 'pcm', 'yo', 'ig', 'ha', 'en'] = 'en-NG'
     voice: Literal[
         'en-NG-EzinneNeural',
         'en-NG-AbeoNeural'
     ] = 'en-NG-EzinneNeural'
+    region_hint: str | None = Field(default=None, max_length=80)
 
 
 class FeedbackIn(BaseModel):

@@ -1,4 +1,5 @@
-
+import asyncio
+import base64
 import logging
 import uuid
 from pathlib import Path
@@ -27,6 +28,10 @@ GROQ_TRANSCRIPTION_URL = (
     "https://api.groq.com/openai/v1/audio/transcriptions"
 )
 
+POLLINATIONS_IMAGE_URL = (
+    "https://image.pollinations.ai/prompt"
+)
+
 
 # ============================================================
 # SHARED HELPERS
@@ -52,6 +57,37 @@ def _require_nonempty_text(value: str, message: str) -> str:
         raise HTTPException(502, message)
 
     return value.strip()
+
+
+# ============================================================
+# AFRICAN IMAGE PROMPT ENGINEERING
+# ============================================================
+
+AFRICAN_CONTEXT_PREFIX = (
+    "Authentic African setting, real African people, "
+    "natural skin tones, local environment, "
+    "no Western or European styling, "
+)
+
+AFRICAN_CONTEXT_SUFFIX = (
+    ". Avoid: European architecture, Western fashion unless specified, "
+    "stock-photo lighting, generic 'tribal' aesthetics."
+)
+
+
+def build_african_image_prompt(
+    user_prompt: str,
+    region_hint: str | None = None,
+) -> str:
+    parts = [AFRICAN_CONTEXT_PREFIX]
+
+    if region_hint and region_hint.strip():
+        parts.append(f"{region_hint.strip()} cultural context, ")
+
+    parts.append(user_prompt.strip())
+    parts.append(AFRICAN_CONTEXT_SUFFIX)
+
+    return "".join(parts)
 
 
 # ============================================================
@@ -657,10 +693,362 @@ async def speech_generate(
 
 
 # ============================================================
-# IMAGE GENERATION - FLUX
+# IMAGE GENERATION - POLLINATIONS (free, no API key)
 # ============================================================
 
-async def image_generate(prompt: str):
+def _detect_image_format(content: bytes) -> str | None:
+    if not isinstance(content, (bytes, bytearray)) or len(content) < 1024:
+        return None
+
+    data = bytes(content)
+
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "webp"
+
+    return None
+
+
+def _get_retry_delay(response: httpx.Response, default_delay: float = 10.0) -> float:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return default_delay
+
+    retry_after = headers.get("Retry-After")
+    if retry_after:
+        try:
+            parsed = float(str(retry_after).strip())
+            if parsed > 0:
+                return min(parsed, 30.0)
+        except ValueError:
+            pass
+
+    return default_delay
+
+
+async def _pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    encoded = quote(full_prompt, safe="")
+
+    # Removed nologo=true; anonymous tier may reject it.
+    params = "?width=1024&height=1024&model=flux"
+    url = f"{POLLINATIONS_IMAGE_URL}/{encoded}{params}"
+
+    # Pollinations rejects requests without a browser-like User-Agent.
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/webp,image/*,*/*;q=0.8",
+    }
+
+    max_attempts = 3
+    default_delay = 10.0
+    last_error_detail = "Image provider failed to return a valid image."
+    last_http_status = 503
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with httpx.AsyncClient(
+                timeout=90.0,
+                follow_redirects=True,
+            ) as client:
+                response = await client.get(url, headers=headers)
+
+        except httpx.TimeoutException:
+            logger.warning(
+                "Pollinations timed out on attempt %d/%d",
+                attempt,
+                max_attempts,
+            )
+            last_http_status = 504
+            last_error_detail = "Image generation timed out. Please try again."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        except httpx.RequestError as exc:
+            logger.warning(
+                "Unable to reach Pollinations on attempt %d/%d: %s",
+                attempt,
+                max_attempts,
+                exc,
+            )
+            last_http_status = 503
+            last_error_detail = "Image service is temporarily unreachable."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        content = getattr(response, "content", b"") or b""
+        status_code = getattr(response, "status_code", 502)
+        content_type = ""
+        resp_headers = getattr(response, "headers", None)
+        if resp_headers is not None:
+            content_type = resp_headers.get("content-type", "")
+
+        detected_format = _detect_image_format(content)
+
+        # Pollinations occasionally returns HTTP 503 alongside valid image bytes.
+        if detected_format is not None:
+            if status_code != 200:
+                logger.warning(
+                    "Pollinations returned HTTP %s on attempt %d/%d with valid %s "
+                    "image data (%d bytes); accepting payload.",
+                    status_code,
+                    attempt,
+                    max_attempts,
+                    detected_format,
+                    len(content),
+                )
+
+            filename = f"{uuid.uuid4()}.{detected_format}"
+            output_path = UPLOADS / filename
+
+            try:
+                output_path.write_bytes(content)
+            except OSError:
+                output_path.unlink(missing_ok=True)
+                logger.exception("Failed to write generated image to %s", output_path)
+                raise HTTPException(500, "Failed to save generated image.")
+
+            if not output_path.exists() or output_path.stat().st_size == 0:
+                output_path.unlink(missing_ok=True)
+                raise HTTPException(502, "Image provider returned an empty file.")
+
+            return {
+                "status": "completed",
+                "media_url": f"/media/{filename}",
+                "model": "flux",
+                "provider": "pollinations",
+                "format": detected_format,
+            }
+
+        snippet = _response_body(response, limit=300)
+        logger.warning(
+            "Pollinations attempt %d/%d returned HTTP %s (Content-Type: %s, "
+            "%d bytes, invalid/non-image payload): %s",
+            attempt,
+            max_attempts,
+            status_code,
+            content_type,
+            len(content),
+            snippet,
+        )
+
+        is_transient = status_code in (408, 429, 500, 502, 503, 504)
+        if is_transient:
+            last_http_status = 429 if status_code == 429 else 503
+            last_error_detail = (
+                "The hosted image model is rate limited. Please try again shortly."
+                if status_code == 429
+                else "Image provider temporarily failed or returned invalid image data."
+            )
+
+            if attempt < max_attempts:
+                delay = _get_retry_delay(response, default_delay=default_delay)
+                logger.info(
+                    "Retrying Pollinations in %.1f seconds (attempt %d/%d)...",
+                    delay,
+                    attempt + 1,
+                    max_attempts,
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        raise HTTPException(
+            502,
+            "Image provider returned an invalid or unexpected response.",
+        )
+
+    raise HTTPException(last_http_status, last_error_detail)
+
+
+# ============================================================
+# IMAGE GENERATION - CLOUDFLARE WORKERS AI (BACKUP)
+# ============================================================
+
+async def cloudflare_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    account_id = settings.cloudflare_account_id.strip()
+    api_token = settings.cloudflare_api_token.strip()
+    model = settings.cloudflare_image_model.strip()
+
+    if not account_id or not api_token:
+        raise HTTPException(
+            503,
+            "Cloudflare image backup is not configured.",
+        )
+
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    if len(full_prompt) > 2048:
+        full_prompt = full_prompt[:2048]
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{quote(model, safe='@/')}"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": "application/json",
+                },
+                json={"prompt": full_prompt},
+            )
+
+    except httpx.TimeoutException:
+        logger.warning("Cloudflare Workers AI timed out")
+        raise HTTPException(
+            504,
+            "Backup image generation timed out. Please try again.",
+        )
+
+    except httpx.RequestError as exc:
+        logger.warning("Unable to reach Cloudflare Workers AI: %s", exc)
+        raise HTTPException(
+            503,
+            "Backup image service is temporarily unreachable.",
+        )
+
+    status_code = getattr(response, "status_code", 502)
+    content = getattr(response, "content", b"") or b""
+    resp_headers = getattr(response, "headers", None)
+    content_type = (
+        resp_headers.get("content-type", "")
+        if resp_headers is not None
+        else ""
+    )
+
+    if response.is_error:
+        logger.warning(
+            "Cloudflare returned HTTP %s. Body: %s",
+            status_code,
+            _response_body(response, limit=500),
+        )
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            "Cloudflare image backup rejected the request.",
+        )
+
+    image_bytes: bytes | None = None
+    detected_format = _detect_image_format(content)
+
+    if detected_format is not None:
+        image_bytes = content
+    elif "application/json" in content_type.lower() or content.lstrip().startswith(b"{"):
+        try:
+            payload = response.json()
+        except ValueError:
+            logger.warning("Cloudflare returned invalid JSON")
+            raise HTTPException(
+                502,
+                "Cloudflare image backup returned invalid JSON.",
+            )
+
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            logger.warning("Cloudflare JSON error payload: %s", payload)
+            raise HTTPException(
+                502,
+                "Cloudflare image backup failed to generate an image.",
+            )
+
+        result = payload.get("result")
+        raw_b64 = result.get("image") if isinstance(result, dict) else result
+
+        if isinstance(raw_b64, str) and raw_b64.strip():
+            b64_clean = raw_b64.split(",", 1)[-1].strip()
+            try:
+                image_bytes = base64.b64decode(b64_clean, validate=True)
+            except Exception:
+                logger.warning("Cloudflare returned invalid base64 image data")
+                raise HTTPException(
+                    502,
+                    "Cloudflare image backup returned corrupted image data.",
+                )
+            detected_format = _detect_image_format(image_bytes)
+
+    if not image_bytes or detected_format is None:
+        logger.warning(
+            "Cloudflare returned unrecognized image payload (HTTP %s, Content-Type: %s, %d bytes)",
+            status_code,
+            content_type,
+            len(content),
+        )
+        raise HTTPException(
+            502,
+            "Cloudflare image backup returned an invalid image payload.",
+        )
+
+    filename = f"{uuid.uuid4()}.{detected_format}"
+    output_path = UPLOADS / filename
+
+    try:
+        output_path.write_bytes(image_bytes)
+    except OSError:
+        output_path.unlink(missing_ok=True)
+        logger.exception("Failed to write Cloudflare image to %s", output_path)
+        raise HTTPException(500, "Failed to save generated image.")
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+        raise HTTPException(502, "Cloudflare image backup produced an empty file.")
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": model,
+        "provider": "cloudflare",
+        "format": detected_format,
+    }
+
+
+async def pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    # Cloudflare first, Pollinations as backup
+    try:
+        return await cloudflare_image_generate(prompt, region_hint)
+    except HTTPException as exc:
+        logger.warning(
+            "Cloudflare failed (HTTP %s: %s); falling back to Pollinations.",
+            exc.status_code,
+            exc.detail,
+        )
+        return await _pollinations_image_generate(prompt, region_hint)
+
+# ============================================================
+# IMAGE GENERATION - MAIN ROUTER
+# ============================================================
+
+async def image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
 
     if not isinstance(prompt, str) or not prompt.strip():
         raise HTTPException(
@@ -668,57 +1056,23 @@ async def image_generate(prompt: str):
             "Image prompt cannot be empty.",
         )
 
-    if settings.image_provider != "flux":
+    provider = settings.image_provider.lower()
+
+    if provider == "pollinations":
+        return await pollinations_image_generate(prompt, region_hint)
+
+    if provider == "demo":
         return {
             "status": "demo",
             "message": (
-                "Image demo mode. Configure FLUX on a suitable GPU host."
+                "Image demo mode. Set IMAGE_PROVIDER=pollinations."
             ),
         }
 
-    try:
-        import torch  # pyright: ignore[reportMissingImports]
-        from diffusers import FluxPipeline  # pyright: ignore[reportMissingImports]
-
-        if not torch.cuda.is_available():
-            raise RuntimeError(
-                "FLUX requires a CUDA-compatible GPU."
-            )
-
-        pipe = FluxPipeline.from_pretrained(
-            "black-forest-labs/FLUX.1-schnell",
-            torch_dtype=torch.bfloat16,
-        ).to("cuda")
-
-        image = pipe(
-            prompt,
-            num_inference_steps=4,
-            guidance_scale=0.0,
-        ).images[0]
-
-        filename = f"{uuid.uuid4()}.png"
-        output_path = UPLOADS / filename
-        image.save(output_path)
-
-    except ImportError:
-        raise HTTPException(
-            503,
-            "Install requirements-image.txt on a supported GPU host.",
-        )
-
-    except Exception:
-        logger.exception("Flux image generation failed")
-
-        raise HTTPException(
-            503,
-            "Image generation failed. Check the backend logs.",
-        )
-
-    return {
-        "status": "completed",
-        "media_url": f"/media/{filename}",
-        "model": "FLUX.1-schnell",
-    }
+    raise HTTPException(
+        503,
+        "Unsupported IMAGE_PROVIDER. Use demo or pollinations.",
+    )
 
 
 # ============================================================

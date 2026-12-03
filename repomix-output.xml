@@ -152,15 +152,49 @@ def serialize_mongo_document(document: dict[str, Any]) -> dict[str, Any]:
 </file>
 
 <file path="backend/app/db/mongo.py">
-from pymongo import MongoClient,ASCENDING
+from pymongo import MongoClient, ASCENDING
 from app.core.config import settings
-client=MongoClient(settings.mongodb_url,serverSelectionTimeoutMS=5000)
-db=client[settings.mongodb_database]
+
+
+def _build_client() -> MongoClient:
+    """
+    Build a MongoDB client.
+    Atlas connections use TLS by default through this configuration.
+    """
+    url = settings.mongodb_url.strip()
+
+    if url.startswith("mongodb+srv://") or "mongodb.net" in url:
+        return MongoClient(
+            url,
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=20000,
+            socketTimeoutMS=20000,
+            tls=True,
+            tlsAllowInvalidCertificates=False,
+            retryWrites=True,
+        )
+
+    # Local MongoDB (Docker Compose or localhost) — no TLS
+    return MongoClient(
+        url,
+        serverSelectionTimeoutMS=5000,
+        connectTimeoutMS=20000,
+        socketTimeoutMS=20000,
+    )
+
+
+client = _build_client()
+db = client[settings.mongodb_database]
+
+
 def ensure_indexes():
-    db.users.create_index([("email",ASCENDING)],unique=True)
-    db.generations.create_index([("user_id",ASCENDING),("created_at",-1)])
-    db.feedback.create_index([("user_id",ASCENDING),("created_at",-1)])
-def ping(): client.admin.command('ping')
+    db.users.create_index([("email", ASCENDING)], unique=True)
+    db.generations.create_index([("user_id", ASCENDING), ("created_at", -1)])
+    db.feedback.create_index([("user_id", ASCENDING), ("created_at", -1)])
+
+
+def ping():
+    client.admin.command("ping")
 </file>
 
 <file path="backend/app/models/__init__.py">
@@ -173,38 +207,6 @@ def ping(): client.admin.command('ping')
 
 <file path="backend/app/__init__.py">
 
-</file>
-
-<file path="backend/app/main.py">
-from pathlib import Path
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
-from slowapi import Limiter
-from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
-from app.core.config import settings
-from app.db.mongo import ensure_indexes,ping
-from app.api.routes import auth,generations,feedback
-Path('uploads').mkdir(exist_ok=True)
-limiter=Limiter(key_func=get_remote_address,default_limits=[])
-app=FastAPI(title=settings.app_name,version='0.1.0')
-app.state.limiter=limiter
-def rate_limit_handler(request:Request,exc:RateLimitExceeded):
-    return JSONResponse(status_code=429,content={'detail':'Too many requests. Please slow down.'})
-app.add_exception_handler(RateLimitExceeded,rate_limit_handler)
-app.add_middleware(CORSMiddleware,allow_origins=settings.cors_origins_list,allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
-app.mount('/media',StaticFiles(directory='uploads'),name='media')
-app.include_router(auth.router,prefix=settings.api_prefix); app.include_router(generations.router,prefix=settings.api_prefix); app.include_router(feedback.router,prefix=settings.api_prefix)
-@app.on_event('startup')
-def startup(): ensure_indexes()
-@app.get('/health')
-def health():
-    try: ping(); return {'status':'ok','database':'connected'}
-    except Exception: return {'status':'degraded','database':'unavailable'}
-@app.get('/')
-def root(): return {'name':settings.app_name,'docs':'/docs'}
 </file>
 
 <file path="backend/tests/test_ai_gateway.py">
@@ -478,20 +480,6 @@ accelerate
 safetensors
 </file>
 
-<file path="backend/requirements.txt">
-fastapi==0.115.12
-uvicorn[standard]==0.34.0
-pymongo==4.11.3
-pydantic==2.10.6
-pydantic-settings==2.8.1
-email-validator==2.2.0
-PyJWT==2.10.1
-pwdlib[argon2]==0.2.1
-python-multipart==0.0.20
-httpx==0.28.1
-slowapi==0.1.9
-</file>
-
 <file path="frontend/src/main.tsx">
 import React from 'react';import{createRoot}from'react-dom/client';import App from './App';import './styles.css';createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
 </file>
@@ -611,6 +599,38 @@ def decode_access_token(token:str):
     except jwt.PyJWTError: return None,None
 </file>
 
+<file path="backend/app/main.py">
+from pathlib import Path
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from app.core.config import settings
+from app.db.mongo import ensure_indexes,ping
+from app.api.routes import auth,generations,feedback
+Path('uploads').mkdir(exist_ok=True)
+limiter=Limiter(key_func=get_remote_address,default_limits=[])
+app=FastAPI(title=settings.app_name,version='0.1.0')
+app.state.limiter=limiter
+def rate_limit_handler(request:Request,exc:RateLimitExceeded):
+    return JSONResponse(status_code=429,content={'detail':'Too many requests. Please slow down.'})
+app.add_exception_handler(RateLimitExceeded,rate_limit_handler)
+app.add_middleware(CORSMiddleware,allow_origins=settings.cors_origins_list,allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
+app.mount('/media',StaticFiles(directory='uploads'),name='media')
+app.include_router(auth.router,prefix=settings.api_prefix); app.include_router(generations.router,prefix=settings.api_prefix); app.include_router(feedback.router,prefix=settings.api_prefix)
+@app.on_event('startup')
+def startup(): ensure_indexes()
+@app.get('/health')
+def health():
+    try: ping(); return {'status':'ok','database':'connected'}
+    except Exception: return {'status':'degraded','database':'unavailable'}
+@app.get('/')
+def root(): return {'name':settings.app_name,'docs':'/docs'}
+</file>
+
 <file path="backend/tests/test_generation_serialization.py">
 import asyncio
 import json
@@ -678,6 +698,21 @@ class GenerationSerializationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+</file>
+
+<file path="backend/requirements.txt">
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+pymongo==4.11.3
+pydantic==2.10.6
+pydantic-settings==2.8.1
+email-validator==2.2.0
+PyJWT==2.10.1
+pwdlib[argon2]==0.2.1
+python-multipart==0.0.20
+httpx==0.28.1
+slowapi==0.1.9
+edge-tts
 </file>
 
 <file path="frontend/src/api.ts">
@@ -812,47 +847,6 @@ export async function api<T = unknown>(
 }
 </file>
 
-<file path="backend/app/api/routes/generations.py">
-from datetime import datetime,timezone
-from bson import ObjectId
-from fastapi import APIRouter,Depends,HTTPException,UploadFile,File
-from app.api.deps import current_user
-from app.db.mongo import db
-from app.models.schemas import GenerationIn
-from app.services.ai import text_generate,speech_generate,image_generate,transcribe
-from app.core.config import settings
-from app.core.serialization import serialize_mongo_document
-router=APIRouter(prefix='/generations',tags=['generations'])
-def charge(uid):
-    u=db.users.find_one({'_id':ObjectId(uid)}); month=datetime.now(timezone.utc).strftime('%Y-%m')
-    count=u.get('usage_count',0) if u.get('usage_month')==month else 0
-    if count>=settings.monthly_generation_limit: raise HTTPException(429,'Monthly free generation limit reached')
-    db.users.update_one({'_id':ObjectId(uid)},{'$set':{'usage_month':month},'$inc':{'usage_count':1}}); return count+1
-@router.post('')
-async def create(data:GenerationIn,user=Depends(current_user)):
-    used=charge(user['id'])
-    if data.kind=='text': out=await text_generate(data.prompt)
-    elif data.kind=='speech': out=await speech_generate(data.prompt,data.language)
-    else: out=await image_generate(data.prompt)
-    doc={'user_id':user['id'],'kind':data.kind,'prompt':data.prompt,'language':data.language,'output':out,'created_at':datetime.now(timezone.utc)}
-    res=db.generations.insert_one(doc)
-    serialized=serialize_mongo_document({**doc,'_id':res.inserted_id})
-    return {**serialized,'usage_count':used}
-@router.post('/transcribe')
-async def transcribe_audio(file:UploadFile=File(...),user=Depends(current_user)):
-    if not (file.content_type or '').startswith('audio/'): raise HTTPException(415,'Upload an audio file')
-    if file.size and file.size>settings.max_upload_mb*1024*1024: raise HTTPException(413,'File too large')
-    used=charge(user['id']); out=await transcribe(file); res=db.generations.insert_one({'user_id':user['id'],'kind':'transcription','prompt':file.filename,'output':out,'created_at':datetime.now(timezone.utc)})
-    return {'id':str(res.inserted_id),'output':out,'usage_count':used}
-@router.get('')
-def history(user=Depends(current_user)):
-    rows=list(db.generations.find({'user_id':user['id']}).sort('created_at',-1).limit(50))
-    return [serialize_mongo_document(document) for document in rows]
-@router.get('/usage')
-def usage(user=Depends(current_user)):
-    d=db.users.find_one({'_id':ObjectId(user['id'])}); m=datetime.now(timezone.utc).strftime('%Y-%m'); return {'used':d.get('usage_count',0) if d.get('usage_month')==m else 0,'limit':settings.monthly_generation_limit,'month':m}
-</file>
-
 <file path="backend/app/api/deps.py">
 from fastapi import Depends,HTTPException
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
@@ -872,259 +866,6 @@ def current_user(credentials:HTTPAuthorizationCredentials=Depends(bearer)):
     if tv != u.get('token_version',0):
         raise HTTPException(401,'Session expired. Please sign in again.')
     u['id']=str(u.pop('_id')); return u
-</file>
-
-<file path="backend/app/models/schemas.py">
-from pydantic import BaseModel,EmailStr,Field
-from typing import Literal
-
-class RegisterIn(BaseModel):
-    email:EmailStr
-    password:str=Field(min_length=8,max_length=128)
-    display_name:str=Field(min_length=2,max_length=60)
-    recovery_question:str=Field(min_length=8,max_length=160)
-    recovery_answer:str=Field(min_length=8,max_length=128)
-
-class LoginIn(BaseModel): email:EmailStr; password:str
-class PasswordResetRequestIn(BaseModel): email:EmailStr
-class PasswordResetIn(BaseModel): token:str; password:str=Field(min_length=8,max_length=128)
-
-class RecoveryQuestionLookupIn(BaseModel):
-    email:EmailStr
-
-class RecoveryQuestionResetIn(BaseModel):
-    email:EmailStr
-    answer:str=Field(min_length=8,max_length=128)
-    password:str=Field(min_length=8,max_length=128)
-
-class RecoveryQuestionSetupIn(BaseModel):
-    current_password:str
-    question:str=Field(min_length=8,max_length=160)
-    answer:str=Field(min_length=8,max_length=128)
-
-class GenerationIn(BaseModel): kind:Literal['text','speech','image']; prompt:str=Field(min_length=1,max_length=5000); language:Literal['en-NG','pcm','yo','ig','ha','en']='en-NG'
-class FeedbackIn(BaseModel): generation_id:str|None=None; rating:int=Field(ge=1,le=5); comment:str=Field(default='',max_length=2000)
-class ConsentIn(BaseModel): platform_use:bool=False; evaluation:bool=False; model_training:bool=False; consent_version:str='v1'
-</file>
-
-<file path="backend/app/services/ai.py">
-import logging
-import uuid
-from pathlib import Path
-from urllib.parse import quote
-
-import httpx
-from fastapi import HTTPException, UploadFile
-from app.core.config import settings
-
-UPLOADS = Path("uploads")
-UPLOADS.mkdir(exist_ok=True)
-logger = logging.getLogger(__name__)
-AI_GATEWAY_CHAT_COMPLETIONS_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
-GEMINI_GENERATE_CONTENT_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-
-
-async def gateway_text_generate(prompt: str):
-    if not settings.ai_gateway_api_key or not settings.ai_gateway_model:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Hosted text generation is not configured. Set AI_GATEWAY_API_KEY and "
-                "AI_GATEWAY_MODEL, then set AI_MODE=gateway."
-            ),
-        )
-
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                AI_GATEWAY_CHAT_COMPLETIONS_URL,
-                headers={"Authorization": f"Bearer {settings.ai_gateway_api_key}"},
-                json={
-                    "model": settings.ai_gateway_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-            )
-    except httpx.TimeoutException:
-        logger.exception("AI Gateway request timed out")
-        raise HTTPException(504, "The hosted model timed out. Please try again.")
-    except httpx.RequestError:
-        logger.exception("Unable to reach AI Gateway")
-        raise HTTPException(503, "The hosted model service is temporarily unreachable.")
-
-    if response.is_error:
-        status_code = response.status_code
-        logger.warning("AI Gateway returned HTTP %s", status_code)
-        if status_code in (401, 403):
-            detail = "AI Gateway authentication or model access failed. Check the server configuration."
-        elif status_code == 402:
-            detail = "AI Gateway credits or the configured spend budget are unavailable."
-        elif status_code == 429:
-            detail = "The hosted model is rate limited. Please try again shortly."
-        elif status_code >= 500:
-            detail = "The hosted model provider is temporarily unavailable."
-        else:
-            detail = "AI Gateway rejected the request. Check the configured model ID."
-        raise HTTPException(503 if status_code != 429 else 429, detail)
-
-    try:
-        payload = response.json()
-        text = payload["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, TypeError, IndexError):
-        logger.exception("AI Gateway returned an unexpected response")
-        raise HTTPException(502, "The hosted model returned an unexpected response.")
-
-    if not isinstance(text, str) or not text.strip():
-        raise HTTPException(502, "The hosted model returned no text.")
-
-    return {"status": "completed", "text": text, "model": settings.ai_gateway_model}
-
-
-async def gemini_text_generate(prompt: str):
-    if not settings.google_generative_ai_api_key or not settings.gemini_model:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Hosted Gemini generation is not configured. Set "
-                "GOOGLE_GENERATIVE_AI_API_KEY and GEMINI_MODEL, then set AI_MODE=gemini."
-            ),
-        )
-
-    url = (
-        f"{GEMINI_GENERATE_CONTENT_URL}/"
-        f"{quote(settings.gemini_model, safe='')}:generateContent"
-    )
-    try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                url,
-                headers={
-                    "x-goog-api-key": settings.google_generative_ai_api_key,
-                },
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                },
-            )
-    except httpx.TimeoutException:
-        logger.exception("Gemini request timed out")
-        raise HTTPException(504, "The hosted model timed out. Please try again.")
-    except httpx.RequestError:
-        logger.exception("Unable to reach Gemini")
-        raise HTTPException(503, "The hosted model service is temporarily unreachable.")
-
-    if response.is_error:
-        status_code = response.status_code
-        logger.warning("Gemini returned HTTP %s", status_code)
-        if status_code in (401, 403):
-            detail = (
-                "Gemini authentication or model access failed. Check the API key, "
-                "model ID, and free-tier eligibility."
-            )
-        elif status_code == 429:
-            detail = "Gemini free-tier quota was reached. Please try again later."
-        elif status_code >= 500:
-            detail = "The Gemini model service is temporarily unavailable."
-        else:
-            detail = "Gemini rejected the request. Check the configured model ID and prompt."
-        raise HTTPException(503 if status_code != 429 else 429, detail)
-
-    try:
-        payload = response.json()
-        parts = payload["candidates"][0]["content"]["parts"]
-        text = "".join(
-            part["text"]
-            for part in parts
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        )
-    except (ValueError, KeyError, TypeError, IndexError):
-        logger.exception("Gemini returned an unexpected response")
-        raise HTTPException(502, "The hosted model returned an unexpected response.")
-
-    if not text.strip():
-        raise HTTPException(
-            502,
-            "Gemini returned no text. The request may have been blocked by a safety filter.",
-        )
-
-    return {"status": "completed", "text": text, "model": settings.gemini_model}
-
-
-async def text_generate(prompt: str):
-    if settings.ai_mode == "demo":
-        return {
-            "status": "demo",
-            "text": (
-                f"[Demo output] {prompt}\n\n"
-                "Configure a hosted model or enable Ollama to generate live text."
-            ),
-        }
-
-    if settings.ai_mode == "gateway":
-        return await gateway_text_generate(prompt)
-
-    if settings.ai_mode == "gemini":
-        return await gemini_text_generate(prompt)
-
-    try:
-        async with httpx.AsyncClient(timeout=180) as client:
-            response = await client.post(
-                settings.ollama_base_url.rstrip("/") + "/api/generate",
-                json={"model": settings.ollama_model, "prompt": prompt, "stream": False},
-            )
-            response.raise_for_status()
-            payload = response.json()
-    except httpx.TimeoutException:
-        logger.exception("Ollama request timed out")
-        raise HTTPException(504, "The local model timed out. Please try again.")
-    except httpx.HTTPStatusError as error:
-        logger.warning("Ollama returned HTTP %s", error.response.status_code)
-        raise HTTPException(503, "Ollama rejected the request. Check its model and endpoint.")
-    except httpx.RequestError:
-        logger.exception("Unable to reach Ollama")
-        raise HTTPException(503, "Ollama is unavailable. Check its service and network address.")
-
-    try:
-        text = payload["response"]
-    except (KeyError, TypeError):
-        logger.exception("Ollama returned an unexpected response")
-        raise HTTPException(502, "The local model returned an unexpected response.")
-
-    if not isinstance(text, str) or not text.strip():
-        raise HTTPException(502, "The local model returned no text.")
-
-    return {"status": "completed", "text": text, "model": settings.ollama_model}
-
-
-async def speech_generate(prompt:str,language:str):
-    if settings.tts_provider!='kokoro': return {'status':'demo','message':'Speech demo mode. Configure Kokoro for English speech.'}
-    if language not in ('en','en-NG'): raise HTTPException(501,'This model is not validated for this language yet.')
-    try:
-        from kokoro import KPipeline
-        import soundfile as sf, numpy as np
-        pipe=KPipeline(lang_code='a'); chunks=[audio for _,_,audio in pipe(prompt,voice='af_heart',speed=1)]
-        if not chunks: raise RuntimeError('No audio generated')
-        name=f'{uuid.uuid4()}.wav'; sf.write(str(UPLOADS/name),np.concatenate(chunks),24000)
-        return {'status':'completed','media_url':'/media/'+name,'model':'Kokoro-82M'}
-    except ImportError: raise HTTPException(503,'Install requirements-audio.txt to enable Kokoro.')
-    except Exception as e: raise HTTPException(503,f'Kokoro failed: {e}')
-async def image_generate(prompt:str):
-    if settings.image_provider!='flux': return {'status':'demo','message':'Image demo mode. Configure FLUX on a suitable GPU host.'}
-    try:
-        import torch
-        from diffusers import FluxPipeline
-        pipe=FluxPipeline.from_pretrained('black-forest-labs/FLUX.1-schnell',torch_dtype=torch.bfloat16).to('cuda')
-        img=pipe(prompt,num_inference_steps=4,guidance_scale=0.0).images[0]; name=f'{uuid.uuid4()}.png'; img.save(UPLOADS/name)
-        return {'status':'completed','media_url':'/media/'+name,'model':'FLUX.1-schnell'}
-    except ImportError: raise HTTPException(503,'Install requirements-image.txt on a supported GPU host.')
-    except Exception as e: raise HTTPException(503,f'Image generation failed: {e}')
-async def transcribe(file:UploadFile):
-    if settings.asr_provider!='whisper': return {'status':'demo','transcript':'Transcription demo. Configure Whisper to enable local transcription.'}
-    try:
-        import whisper
-        name=f'{uuid.uuid4()}_{Path(file.filename or "audio.wav").name}'; path=UPLOADS/name; path.write_bytes(await file.read())
-        model=whisper.load_model(settings.whisper_model); result=model.transcribe(str(path)); path.unlink(missing_ok=True)
-        return {'status':'completed','transcript':result.get('text',''),'model':'Whisper'}
-    except ImportError: raise HTTPException(503,'Install requirements-audio.txt to enable Whisper.')
-    except Exception as e: raise HTTPException(503,f'Whisper failed: {e}')
 </file>
 
 <file path="docs/PRD.md">
@@ -1449,50 +1190,1502 @@ uploads/
 !.env.example
 </file>
 
-<file path="backend/app/core/config.py">
+<file path="backend/app/api/routes/generations.py">
+from datetime import datetime, timezone
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+
+from app.api.deps import current_user
+from app.db.mongo import db
+from app.models.schemas import GenerationIn
+from app.services.ai import (
+    text_generate,
+    speech_generate,
+    image_generate,
+    transcribe,
+)
+from app.core.config import settings
+from app.core.serialization import serialize_mongo_document
+
+
+router = APIRouter(prefix='/generations', tags=['generations'])
+
+
+def charge(uid):
+    u = db.users.find_one({'_id': ObjectId(uid)})
+    month = datetime.now(timezone.utc).strftime('%Y-%m')
+
+    count = u.get('usage_count', 0) if u.get('usage_month') == month else 0
+
+    if count >= settings.monthly_generation_limit:
+        raise HTTPException(
+            429,
+            'Monthly free generation limit reached',
+        )
+
+    db.users.update_one(
+        {'_id': ObjectId(uid)},
+        {
+            '$set': {'usage_month': month},
+            '$inc': {'usage_count': 1},
+        },
+    )
+
+    return count + 1
+
+
+@router.post('')
+async def create(data: GenerationIn, user=Depends(current_user)):
+    # Premium gate — video is not yet available and must NOT consume
+    # a monthly generation credit. Raised before charge().
+    if data.kind == 'video':
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                'Video generation is a premium feature launching after '
+                'the MVP. Join the waitlist in the studio to be notified.'
+            ),
+        )
+
+    used = charge(user['id'])
+
+    if data.kind == 'text':
+        out = await text_generate(data.prompt)
+
+    elif data.kind == 'speech':
+        out = await speech_generate(
+            data.prompt,
+            data.language,
+            data.voice,
+        )
+
+    else:  # image
+        out = await image_generate(data.prompt, data.region_hint)
+
+    doc = {
+        'user_id': user['id'],
+        'kind': data.kind,
+        'prompt': data.prompt,
+        'language': data.language,
+        'voice': data.voice if data.kind == 'speech' else None,
+        'region_hint': data.region_hint if data.kind == 'image' else None,
+        'output': out,
+        'created_at': datetime.now(timezone.utc),
+    }
+
+    res = db.generations.insert_one(doc)
+
+    serialized = serialize_mongo_document({
+        **doc,
+        '_id': res.inserted_id,
+    })
+
+    return {
+        **serialized,
+        'usage_count': used,
+    }
+
+
+@router.post('/transcribe')
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+):
+    if not (file.content_type or '').startswith('audio/'):
+        raise HTTPException(415, 'Upload an audio file')
+
+    if file.size and file.size > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, 'File too large')
+
+    used = charge(user['id'])
+    out = await transcribe(file)
+
+    res = db.generations.insert_one({
+        'user_id': user['id'],
+        'kind': 'transcription',
+        'prompt': file.filename,
+        'output': out,
+        'created_at': datetime.now(timezone.utc),
+    })
+
+    return {
+        'id': str(res.inserted_id),
+        'output': out,
+        'usage_count': used,
+    }
+
+
+@router.get('')
+def history(user=Depends(current_user)):
+    rows = list(
+        db.generations.find(
+            {'user_id': user['id']}
+        ).sort('created_at', -1).limit(50)
+    )
+
+    return [
+        serialize_mongo_document(document)
+        for document in rows
+    ]
+
+
+@router.get('/usage')
+def usage(user=Depends(current_user)):
+    d = db.users.find_one({'_id': ObjectId(user['id'])})
+    month = datetime.now(timezone.utc).strftime('%Y-%m')
+
+    return {
+        'used': (
+            d.get('usage_count', 0)
+            if d.get('usage_month') == month
+            else 0
+        ),
+        'limit': settings.monthly_generation_limit,
+        'month': month,
+    }
+</file>
+
+<file path="backend/app/models/schemas.py">
+from pydantic import BaseModel, EmailStr, Field
 from typing import Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(min_length=2, max_length=60)
+    recovery_question: str = Field(min_length=8, max_length=160)
+    recovery_answer: str = Field(min_length=8, max_length=128)
 
 
-class Settings(BaseSettings):
-    app_name: str = "AfriVoice AI"
-    environment: str = "development"
-    api_prefix: str = "/api/v1"
-    mongodb_url: str = "mongodb://localhost:27017"
-    mongodb_database: str = "afrivoice"
-    jwt_secret: str = "development-only-change-this"
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 1440
-    frontend_url: str = "http://localhost:5173"
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from_email: str = ""
-    cors_origins: str = "http://localhost:5173"
-    ai_mode: Literal["demo", "local", "gateway", "gemini"] = "demo"
-    ai_gateway_api_key: str = ""
-    ai_gateway_model: str = ""
-    google_generative_ai_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
-    ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.2:3b"
-    tts_provider: str = "demo"
-    asr_provider: str = "demo"
-    whisper_model: str = "base"
-    image_provider: str = "demo"
-    monthly_generation_limit: int = 30
-    max_upload_mb: int = 15
-
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-    @property
-    def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
 
 
-settings = Settings()
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetIn(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RecoveryQuestionLookupIn(BaseModel):
+    email: EmailStr
+
+
+class RecoveryQuestionResetIn(BaseModel):
+    email: EmailStr
+    answer: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RecoveryQuestionSetupIn(BaseModel):
+    current_password: str
+    question: str = Field(min_length=8, max_length=160)
+    answer: str = Field(min_length=8, max_length=128)
+
+
+class GenerationIn(BaseModel):
+    kind: Literal['text', 'speech', 'image', 'video']
+    prompt: str = Field(min_length=1, max_length=5000)
+    language: Literal['en-NG', 'pcm', 'yo', 'ig', 'ha', 'en'] = 'en-NG'
+    voice: Literal[
+        'en-NG-EzinneNeural',
+        'en-NG-AbeoNeural'
+    ] = 'en-NG-EzinneNeural'
+    region_hint: str | None = Field(default=None, max_length=80)
+
+
+class FeedbackIn(BaseModel):
+    generation_id: str | None = None
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default='', max_length=2000)
+
+
+class ConsentIn(BaseModel):
+    platform_use: bool = False
+    evaluation: bool = False
+    model_training: bool = False
+    consent_version: str = 'v1'
+</file>
+
+<file path="backend/app/services/ai.py">
+import asyncio
+import base64
+import logging
+import uuid
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from fastapi import HTTPException, UploadFile
+
+from app.core.config import settings
+
+
+logger = logging.getLogger(__name__)
+
+UPLOADS = Path("uploads")
+UPLOADS.mkdir(parents=True, exist_ok=True)
+
+AI_GATEWAY_CHAT_COMPLETIONS_URL = (
+    "https://ai-gateway.vercel.sh/v1/chat/completions"
+)
+
+GEMINI_GENERATE_CONTENT_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models"
+)
+
+GROQ_TRANSCRIPTION_URL = (
+    "https://api.groq.com/openai/v1/audio/transcriptions"
+)
+
+POLLINATIONS_IMAGE_URL = (
+    "https://image.pollinations.ai/prompt"
+)
+
+
+# ============================================================
+# SHARED HELPERS
+# ============================================================
+
+def _response_body(response, limit: int = 1500) -> str:
+    """
+    Safely retrieve an HTTP response body for diagnostic logging.
+
+    Some test/mock responses do not implement the .text property.
+    This helper prevents logging from causing another exception.
+    """
+    body = getattr(response, "text", "")
+
+    if not isinstance(body, str):
+        return "<response body unavailable>"
+
+    return body[:limit]
+
+
+def _require_nonempty_text(value: str, message: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(502, message)
+
+    return value.strip()
+
+
+# ============================================================
+# AFRICAN IMAGE PROMPT ENGINEERING
+# ============================================================
+
+AFRICAN_CONTEXT_PREFIX = (
+    "Authentic African setting, real African people, "
+    "natural skin tones, local environment, "
+    "no Western or European styling, "
+)
+
+AFRICAN_CONTEXT_SUFFIX = (
+    ". Avoid: European architecture, Western fashion unless specified, "
+    "stock-photo lighting, generic 'tribal' aesthetics."
+)
+
+
+def build_african_image_prompt(
+    user_prompt: str,
+    region_hint: str | None = None,
+) -> str:
+    parts = [AFRICAN_CONTEXT_PREFIX]
+
+    if region_hint and region_hint.strip():
+        parts.append(f"{region_hint.strip()} cultural context, ")
+
+    parts.append(user_prompt.strip())
+    parts.append(AFRICAN_CONTEXT_SUFFIX)
+
+    return "".join(parts)
+
+
+# ============================================================
+# TEXT GENERATION - AI GATEWAY
+# ============================================================
+
+async def gateway_text_generate(prompt: str):
+
+    if not settings.ai_gateway_api_key or not settings.ai_gateway_model:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted text generation is not configured. Set "
+                "AI_GATEWAY_API_KEY and AI_GATEWAY_MODEL, "
+                "then set AI_MODE=gateway."
+            ),
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                AI_GATEWAY_CHAT_COMPLETIONS_URL,
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.ai_gateway_api_key}"
+                    )
+                },
+                json={
+                    "model": settings.ai_gateway_model,
+                    "messages": [
+                        {"role": "user", "content": prompt}
+                    ],
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("AI Gateway request timed out")
+        raise HTTPException(
+            504,
+            "The hosted model timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach AI Gateway")
+        raise HTTPException(
+            503,
+            "The hosted model service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "AI Gateway returned HTTP %s. Provider response: %s",
+            status_code,
+            _response_body(response),
+        )
+
+        if status_code in (401, 403):
+            detail = (
+                "AI Gateway authentication or model access failed. "
+                "Check the server configuration."
+            )
+        elif status_code == 402:
+            detail = (
+                "AI Gateway credits or the configured spend budget "
+                "are unavailable."
+            )
+        elif status_code == 429:
+            detail = (
+                "The hosted model is rate limited. "
+                "Please try again shortly."
+            )
+        elif status_code >= 500:
+            detail = (
+                "The hosted model provider is temporarily unavailable."
+            )
+        else:
+            detail = (
+                "AI Gateway rejected the request. "
+                "Check the configured model ID."
+            )
+
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            detail,
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        choices = payload.get("choices", [])
+
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("No choices returned.")
+
+        message = choices[0].get("message", {})
+        text = message.get("content", "")
+
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        logger.exception("AI Gateway returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The hosted model returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The hosted model returned no text.",
+    )
+
+    return {
+        "status": "completed",
+        "text": text,
+        "model": settings.ai_gateway_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - GOOGLE GEMINI
+# ============================================================
+
+async def gemini_text_generate(prompt: str):
+
+    if (
+        not settings.google_generative_ai_api_key
+        or not settings.gemini_model
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted Gemini generation is not configured. Set "
+                "GOOGLE_GENERATIVE_AI_API_KEY and GEMINI_MODEL, "
+                "then set AI_MODE=gemini."
+            ),
+        )
+
+    url = (
+        f"{GEMINI_GENERATE_CONTENT_URL}/"
+        f"{quote(settings.gemini_model, safe='')}:generateContent"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "x-goog-api-key": (
+                        settings.google_generative_ai_api_key
+                    )
+                },
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": prompt}
+                            ]
+                        }
+                    ]
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("Gemini request timed out")
+        raise HTTPException(
+            504,
+            "The hosted model timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Gemini")
+        raise HTTPException(
+            503,
+            "The hosted model service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "Gemini returned HTTP %s. Google response: %s",
+            status_code,
+            _response_body(response, 2000),
+        )
+
+        if status_code == 400:
+            raise HTTPException(
+                400,
+                "Gemini rejected the request. Check the prompt, "
+                "model ID and request configuration.",
+            )
+
+        if status_code in (401, 403):
+            raise HTTPException(
+                503,
+                "Gemini authentication or model access failed. "
+                "Check the API key and model permissions.",
+            )
+
+        if status_code == 429:
+            raise HTTPException(
+                429,
+                "Gemini free-tier quota or rate limit was reached. "
+                "Please try again later.",
+            )
+
+        if status_code >= 500:
+            raise HTTPException(
+                503,
+                "The Gemini model service is temporarily unavailable.",
+            )
+
+        raise HTTPException(
+            502,
+            "Gemini rejected the request. Check the backend logs.",
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+    except (ValueError, TypeError):
+        logger.exception("Gemini returned invalid JSON")
+        raise HTTPException(
+            502,
+            "Gemini returned an invalid response.",
+        )
+
+    candidates = payload.get("candidates", [])
+
+    if not isinstance(candidates, list) or not candidates:
+        feedback = payload.get("promptFeedback", {})
+
+        if not isinstance(feedback, dict):
+            feedback = {}
+
+        block_reason = feedback.get("blockReason", "unknown")
+
+        logger.warning(
+            "Gemini returned no candidates. Block reason: %s",
+            block_reason,
+        )
+
+        raise HTTPException(
+            502,
+            "Gemini did not generate a response. "
+            "The prompt may have been blocked by a safety filter.",
+        )
+
+    candidate = candidates[0]
+
+    if not isinstance(candidate, dict):
+        raise HTTPException(
+            502,
+            "Gemini returned an unexpected candidate.",
+        )
+
+    content = candidate.get("content", {})
+
+    if not isinstance(content, dict):
+        content = {}
+
+    parts = content.get("parts", [])
+
+    if not isinstance(parts, list):
+        parts = []
+
+    text = "".join(
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and isinstance(part.get("text"), str)
+    )
+
+    if not text.strip():
+        finish_reason = candidate.get(
+            "finishReason",
+            "unknown",
+        )
+
+        logger.warning(
+            "Gemini returned no text. Finish reason: %s",
+            finish_reason,
+        )
+
+        raise HTTPException(
+            502,
+            "Gemini returned no text. "
+            "The request may have been blocked or interrupted.",
+        )
+
+    return {
+        "status": "completed",
+        "text": text.strip(),
+        "model": settings.gemini_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - OLLAMA
+# ============================================================
+
+async def ollama_text_generate(prompt: str):
+
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            response = await client.post(
+                settings.ollama_base_url.rstrip("/") + "/api/generate",
+                json={
+                    "model": settings.ollama_model,
+                    "prompt": prompt,
+                    "stream": False,
+                },
+            )
+
+            response.raise_for_status()
+            payload = response.json()
+
+    except httpx.TimeoutException:
+        logger.exception("Ollama request timed out")
+        raise HTTPException(
+            504,
+            "The local model timed out. Please try again.",
+        )
+
+    except httpx.HTTPStatusError as error:
+        logger.warning(
+            "Ollama returned HTTP %s. Response: %s",
+            error.response.status_code,
+            _response_body(error.response),
+        )
+        raise HTTPException(
+            503,
+            "Ollama rejected the request. Check its model and endpoint.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Ollama")
+        raise HTTPException(
+            503,
+            "Ollama is unavailable. Check its service and network address.",
+        )
+
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        text = payload.get("response", "")
+
+    except (ValueError, TypeError):
+        logger.exception("Ollama returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The local model returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The local model returned an empty response.",
+    )
+
+    return {
+        "status": "completed",
+        "text": text,
+        "model": settings.ollama_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - MAIN ROUTER
+# ============================================================
+
+async def text_generate(prompt: str):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Prompt cannot be empty.",
+        )
+
+    mode = settings.ai_mode.lower()
+
+    if mode == "demo":
+        return {
+            "status": "demo",
+            "text": (
+                f"[Demo output] {prompt}\n\n"
+                "Configure a hosted model or enable Ollama "
+                "to generate live text."
+            ),
+        }
+
+    if mode == "gateway":
+        return await gateway_text_generate(prompt)
+
+    if mode == "gemini":
+        return await gemini_text_generate(prompt)
+
+    if mode == "ollama":
+        return await ollama_text_generate(prompt)
+
+    raise HTTPException(
+        503,
+        "Unsupported AI_MODE. Use demo, gateway, gemini, or ollama.",
+    )
+
+
+# ============================================================
+# TEXT-TO-SPEECH - EDGE TTS
+# ============================================================
+
+async def edge_tts_generate(
+    prompt: str,
+    language: str,
+    voice: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Speech text cannot be empty.",
+        )
+
+    selected_voice = voice or settings.edge_tts_voice
+
+    # The available Edge TTS voices are English voices.
+    # Do not claim that they provide validated African-language speech.
+    if language in ("yo", "ig", "ha", "pcm"):
+        raise HTTPException(
+            501,
+            f"The configured Edge TTS voice does not currently "
+            f"support validated {language} speech.",
+        )
+
+    try:
+        import edge_tts
+
+    except ImportError:
+        raise HTTPException(
+            503,
+            "Edge TTS is not installed. Install edge-tts.",
+        )
+
+    filename = f"{uuid.uuid4()}.mp3"
+    output_path = UPLOADS / filename
+
+    try:
+        communicate = edge_tts.Communicate(
+            text=prompt,
+            voice=selected_voice,
+        )
+
+        await communicate.save(str(output_path))
+
+    except Exception:
+        logger.exception("Edge TTS generation failed")
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            503,
+            "Speech generation failed. Please try again.",
+        )
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            502,
+            "Edge TTS returned an empty audio file.",
+        )
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": "Microsoft Edge TTS",
+        "provider": "edge",
+        "voice": selected_voice,
+        "format": "mp3",
+    }
+
+
+# ============================================================
+# TEXT-TO-SPEECH - KOKORO
+# ============================================================
+
+async def kokoro_tts_generate(prompt: str, language: str):
+
+    if language not in ("en", "en-NG"):
+        raise HTTPException(
+            501,
+            "Kokoro speech generation is not validated for this language.",
+        )
+
+    try:
+        from kokoro import KPipeline  # pyright: ignore[reportMissingImports]
+        import soundfile as sf  # pyright: ignore[reportMissingImports]
+        import numpy as np  # pyright: ignore[reportMissingImports]
+
+    except ImportError:
+        raise HTTPException(
+            503,
+            "Install requirements-audio.txt to enable Kokoro.",
+        )
+
+    filename = f"{uuid.uuid4()}.wav"
+    output_path = UPLOADS / filename
+
+    try:
+        pipe = KPipeline(lang_code="a")
+
+        chunks = [
+            audio
+            for _, _, audio in pipe(
+                prompt,
+                voice="af_heart",
+                speed=1,
+            )
+        ]
+
+        if not chunks:
+            raise RuntimeError("Kokoro returned no audio.")
+
+        audio_data = np.concatenate(chunks)
+
+        sf.write(
+            str(output_path),
+            audio_data,
+            24000,
+        )
+
+    except Exception:
+        logger.exception("Kokoro speech generation failed")
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            503,
+            "Kokoro speech generation failed.",
+        )
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            502,
+            "Kokoro returned an empty audio file.",
+        )
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": "Kokoro-82M",
+        "provider": "kokoro",
+        "format": "wav",
+    }
+
+
+# ============================================================
+# TEXT-TO-SPEECH - MAIN ROUTER
+# ============================================================
+
+async def speech_generate(
+    prompt: str,
+    language: str,
+    voice: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Speech text cannot be empty.",
+        )
+
+    provider = settings.tts_provider.lower()
+
+    if provider == "edge":
+        return await edge_tts_generate(
+            prompt,
+            language,
+            voice,
+        )
+
+    if provider == "kokoro":
+        return await kokoro_tts_generate(prompt, language)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "message": (
+                "Speech demo mode. Configure TTS_PROVIDER=edge "
+                "or TTS_PROVIDER=kokoro to enable speech."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported TTS_PROVIDER. Use demo, edge, or kokoro.",
+    )
+
+
+# ============================================================
+# IMAGE GENERATION - POLLINATIONS (free, no API key)
+# ============================================================
+
+def _detect_image_format(content: bytes) -> str | None:
+    if not isinstance(content, (bytes, bytearray)) or len(content) < 1024:
+        return None
+
+    data = bytes(content)
+
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "webp"
+
+    return None
+
+
+def _get_retry_delay(response: httpx.Response, default_delay: float = 10.0) -> float:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return default_delay
+
+    retry_after = headers.get("Retry-After")
+    if retry_after:
+        try:
+            parsed = float(str(retry_after).strip())
+            if parsed > 0:
+                return min(parsed, 30.0)
+        except ValueError:
+            pass
+
+    return default_delay
+
+
+async def _pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    encoded = quote(full_prompt, safe="")
+
+    # Removed nologo=true; anonymous tier may reject it.
+    params = "?width=1024&height=1024&model=flux"
+    url = f"{POLLINATIONS_IMAGE_URL}/{encoded}{params}"
+
+    # Pollinations rejects requests without a browser-like User-Agent.
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/webp,image/*,*/*;q=0.8",
+    }
+
+    max_attempts = 3
+    default_delay = 10.0
+    last_error_detail = "Image provider failed to return a valid image."
+    last_http_status = 503
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with httpx.AsyncClient(
+                timeout=90.0,
+                follow_redirects=True,
+            ) as client:
+                response = await client.get(url, headers=headers)
+
+        except httpx.TimeoutException:
+            logger.warning(
+                "Pollinations timed out on attempt %d/%d",
+                attempt,
+                max_attempts,
+            )
+            last_http_status = 504
+            last_error_detail = "Image generation timed out. Please try again."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        except httpx.RequestError as exc:
+            logger.warning(
+                "Unable to reach Pollinations on attempt %d/%d: %s",
+                attempt,
+                max_attempts,
+                exc,
+            )
+            last_http_status = 503
+            last_error_detail = "Image service is temporarily unreachable."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        content = getattr(response, "content", b"") or b""
+        status_code = getattr(response, "status_code", 502)
+        content_type = ""
+        resp_headers = getattr(response, "headers", None)
+        if resp_headers is not None:
+            content_type = resp_headers.get("content-type", "")
+
+        detected_format = _detect_image_format(content)
+
+        # Pollinations occasionally returns HTTP 503 alongside valid image bytes.
+        if detected_format is not None:
+            if status_code != 200:
+                logger.warning(
+                    "Pollinations returned HTTP %s on attempt %d/%d with valid %s "
+                    "image data (%d bytes); accepting payload.",
+                    status_code,
+                    attempt,
+                    max_attempts,
+                    detected_format,
+                    len(content),
+                )
+
+            filename = f"{uuid.uuid4()}.{detected_format}"
+            output_path = UPLOADS / filename
+
+            try:
+                output_path.write_bytes(content)
+            except OSError:
+                output_path.unlink(missing_ok=True)
+                logger.exception("Failed to write generated image to %s", output_path)
+                raise HTTPException(500, "Failed to save generated image.")
+
+            if not output_path.exists() or output_path.stat().st_size == 0:
+                output_path.unlink(missing_ok=True)
+                raise HTTPException(502, "Image provider returned an empty file.")
+
+            return {
+                "status": "completed",
+                "media_url": f"/media/{filename}",
+                "model": "flux",
+                "provider": "pollinations",
+                "format": detected_format,
+            }
+
+        snippet = _response_body(response, limit=300)
+        logger.warning(
+            "Pollinations attempt %d/%d returned HTTP %s (Content-Type: %s, "
+            "%d bytes, invalid/non-image payload): %s",
+            attempt,
+            max_attempts,
+            status_code,
+            content_type,
+            len(content),
+            snippet,
+        )
+
+        is_transient = status_code in (408, 429, 500, 502, 503, 504)
+        if is_transient:
+            last_http_status = 429 if status_code == 429 else 503
+            last_error_detail = (
+                "The hosted image model is rate limited. Please try again shortly."
+                if status_code == 429
+                else "Image provider temporarily failed or returned invalid image data."
+            )
+
+            if attempt < max_attempts:
+                delay = _get_retry_delay(response, default_delay=default_delay)
+                logger.info(
+                    "Retrying Pollinations in %.1f seconds (attempt %d/%d)...",
+                    delay,
+                    attempt + 1,
+                    max_attempts,
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        raise HTTPException(
+            502,
+            "Image provider returned an invalid or unexpected response.",
+        )
+
+    raise HTTPException(last_http_status, last_error_detail)
+
+
+# ============================================================
+# IMAGE GENERATION - CLOUDFLARE WORKERS AI (BACKUP)
+# ============================================================
+
+async def cloudflare_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    account_id = settings.cloudflare_account_id.strip()
+    api_token = settings.cloudflare_api_token.strip()
+    model = settings.cloudflare_image_model.strip()
+
+    if not account_id or not api_token:
+        raise HTTPException(
+            503,
+            "Cloudflare image backup is not configured.",
+        )
+
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    if len(full_prompt) > 2048:
+        full_prompt = full_prompt[:2048]
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{quote(model, safe='@/')}"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": "application/json",
+                },
+                json={"prompt": full_prompt},
+            )
+
+    except httpx.TimeoutException:
+        logger.warning("Cloudflare Workers AI timed out")
+        raise HTTPException(
+            504,
+            "Backup image generation timed out. Please try again.",
+        )
+
+    except httpx.RequestError as exc:
+        logger.warning("Unable to reach Cloudflare Workers AI: %s", exc)
+        raise HTTPException(
+            503,
+            "Backup image service is temporarily unreachable.",
+        )
+
+    status_code = getattr(response, "status_code", 502)
+    content = getattr(response, "content", b"") or b""
+    resp_headers = getattr(response, "headers", None)
+    content_type = (
+        resp_headers.get("content-type", "")
+        if resp_headers is not None
+        else ""
+    )
+
+    if response.is_error:
+        logger.warning(
+            "Cloudflare returned HTTP %s. Body: %s",
+            status_code,
+            _response_body(response, limit=500),
+        )
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            "Cloudflare image backup rejected the request.",
+        )
+
+    image_bytes: bytes | None = None
+    detected_format = _detect_image_format(content)
+
+    if detected_format is not None:
+        image_bytes = content
+    elif "application/json" in content_type.lower() or content.lstrip().startswith(b"{"):
+        try:
+            payload = response.json()
+        except ValueError:
+            logger.warning("Cloudflare returned invalid JSON")
+            raise HTTPException(
+                502,
+                "Cloudflare image backup returned invalid JSON.",
+            )
+
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            logger.warning("Cloudflare JSON error payload: %s", payload)
+            raise HTTPException(
+                502,
+                "Cloudflare image backup failed to generate an image.",
+            )
+
+        result = payload.get("result")
+        raw_b64 = result.get("image") if isinstance(result, dict) else result
+
+        if isinstance(raw_b64, str) and raw_b64.strip():
+            b64_clean = raw_b64.split(",", 1)[-1].strip()
+            try:
+                image_bytes = base64.b64decode(b64_clean, validate=True)
+            except Exception:
+                logger.warning("Cloudflare returned invalid base64 image data")
+                raise HTTPException(
+                    502,
+                    "Cloudflare image backup returned corrupted image data.",
+                )
+            detected_format = _detect_image_format(image_bytes)
+
+    if not image_bytes or detected_format is None:
+        logger.warning(
+            "Cloudflare returned unrecognized image payload (HTTP %s, Content-Type: %s, %d bytes)",
+            status_code,
+            content_type,
+            len(content),
+        )
+        raise HTTPException(
+            502,
+            "Cloudflare image backup returned an invalid image payload.",
+        )
+
+    filename = f"{uuid.uuid4()}.{detected_format}"
+    output_path = UPLOADS / filename
+
+    try:
+        output_path.write_bytes(image_bytes)
+    except OSError:
+        output_path.unlink(missing_ok=True)
+        logger.exception("Failed to write Cloudflare image to %s", output_path)
+        raise HTTPException(500, "Failed to save generated image.")
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+        raise HTTPException(502, "Cloudflare image backup produced an empty file.")
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": model,
+        "provider": "cloudflare",
+        "format": detected_format,
+    }
+
+
+async def pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    # Cloudflare first, Pollinations as backup
+    try:
+        return await cloudflare_image_generate(prompt, region_hint)
+    except HTTPException as exc:
+        logger.warning(
+            "Cloudflare failed (HTTP %s: %s); falling back to Pollinations.",
+            exc.status_code,
+            exc.detail,
+        )
+        return await _pollinations_image_generate(prompt, region_hint)
+
+# ============================================================
+# IMAGE GENERATION - MAIN ROUTER
+# ============================================================
+
+async def image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Image prompt cannot be empty.",
+        )
+
+    provider = settings.image_provider.lower()
+
+    if provider == "pollinations":
+        return await pollinations_image_generate(prompt, region_hint)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "message": (
+                "Image demo mode. Set IMAGE_PROVIDER=pollinations."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported IMAGE_PROVIDER. Use demo or pollinations.",
+    )
+
+
+# ============================================================
+# SPEECH-TO-TEXT - GROQ
+# ============================================================
+
+async def groq_transcribe(file: UploadFile):
+
+    if not settings.groq_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Groq speech-to-text is not configured. "
+                "Set GROQ_API_KEY and ASR_PROVIDER=groq."
+            ),
+        )
+
+    raw = await file.read()
+
+    if not raw:
+        raise HTTPException(
+            422,
+            "Audio file is empty.",
+        )
+
+    filename = Path(file.filename or "audio.wav").name
+    content_type = file.content_type or "application/octet-stream"
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                GROQ_TRANSCRIPTION_URL,
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.groq_api_key}"
+                    )
+                },
+                files={
+                    "file": (
+                        filename,
+                        raw,
+                        content_type,
+                    )
+                },
+                data={
+                    "model": settings.groq_asr_model,
+                    "response_format": "json",
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("Groq transcription timed out")
+        raise HTTPException(
+            504,
+            "The speech-to-text service timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Groq")
+        raise HTTPException(
+            503,
+            "The speech-to-text service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "Groq returned HTTP %s. Provider response: %s",
+            status_code,
+            _response_body(response),
+        )
+
+        if status_code in (401, 403):
+            detail = (
+                "Groq authentication failed. Check GROQ_API_KEY."
+            )
+
+        elif status_code == 429:
+            detail = (
+                "Groq free-tier quota was reached. Please try again later."
+            )
+
+        elif status_code >= 500:
+            detail = "Groq is temporarily unavailable."
+
+        else:
+            detail = (
+                "Groq rejected the audio file. Check the format and size."
+            )
+
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            detail,
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        text = payload.get("text", "")
+
+    except (ValueError, TypeError, AttributeError):
+        logger.exception("Groq returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The speech-to-text service returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The speech-to-text service returned no transcript.",
+    )
+
+    return {
+        "status": "completed",
+        "transcript": text,
+        "model": settings.groq_asr_model,
+        "provider": "groq",
+    }
+
+
+# ============================================================
+# SPEECH-TO-TEXT - MAIN ROUTER
+# ============================================================
+
+async def transcribe(file: UploadFile):
+
+    provider = settings.asr_provider.lower()
+
+    if provider == "groq":
+        return await groq_transcribe(file)
+
+    if provider == "whisper":
+
+        filename = Path(
+            file.filename or "audio.wav"
+        ).name
+
+        path = UPLOADS / f"{uuid.uuid4()}_{filename}"
+
+        try:
+            import whisper  # pyright: ignore[reportMissingImports]
+
+            path.write_bytes(await file.read())
+
+            model = whisper.load_model(settings.whisper_model)
+            result = model.transcribe(str(path))
+
+            transcript = result.get("text", "")
+
+            transcript = _require_nonempty_text(
+                transcript,
+                "Whisper returned an empty transcript.",
+            )
+
+            return {
+                "status": "completed",
+                "transcript": transcript,
+                "model": "Whisper",
+            }
+
+        except ImportError:
+            raise HTTPException(
+                503,
+                "Install requirements-audio.txt to enable local Whisper.",
+            )
+
+        except HTTPException:
+            raise
+
+        except Exception:
+            logger.exception("Whisper transcription failed")
+
+            raise HTTPException(
+                503,
+                "Whisper transcription failed.",
+            )
+
+        finally:
+            path.unlink(missing_ok=True)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "transcript": (
+                "Transcription demo. Set ASR_PROVIDER=groq "
+                "and GROQ_API_KEY to enable Groq Whisper."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported ASR_PROVIDER. Use demo, groq, or whisper.",
+    )
 </file>
 
 <file path="docs/PRODUCT_NOTES.md">
@@ -1538,6 +2731,133 @@ WHISPER_MODEL=base
 IMAGE_PROVIDER=demo
 MONTHLY_GENERATION_LIMIT=30
 MAX_UPLOAD_MB=15
+</file>
+
+<file path="backend/app/core/config.py">
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # Application
+    app_name: str = "AfriVoice AI"
+    environment: str = "development"
+    api_prefix: str = "/api/v1"
+
+    # Database
+    mongodb_url: str = "mongodb://localhost:27017"
+    mongodb_database: str = "afrivoice"
+
+    # Authentication
+    jwt_secret: str = "development-only-change-this"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 1440
+
+    # Frontend and CORS
+    frontend_url: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173"
+
+    # Email / SMTP
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+
+    # Text generation
+    ai_mode: Literal["demo", "local", "gateway", "gemini", "ollama"] = "demo"
+
+    # AI Gateway
+    ai_gateway_api_key: str = ""
+    ai_gateway_model: str = ""
+
+    # Google Gemini
+    google_generative_ai_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+
+    # Ollama
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:3b"
+
+    # Text-to-speech
+    tts_provider: str = "demo"
+    edge_tts_voice: str = "en-NG-EzinneNeural"
+
+    # Speech recognition
+    asr_provider: str = "demo"
+    whisper_model: str = "base"
+    groq_api_key: str = ""
+    groq_asr_model: str = "whisper-large-v3-turbo"
+
+    # Image generation
+    image_provider: str = "pollinations"
+
+    # Cloudflare Workers AI - Image fallback
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+
+    # Usage limits
+    monthly_generation_limit: int = 30
+    max_upload_mb: int = 15
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+    )
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
+
+
+settings = Settings()
+</file>
+
+<file path="backend/tests/test_auth_password_reset.py">
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from bson import ObjectId
+
+from app.api.routes import auth
+from app.core.security import verify_password
+from app.models.schemas import RegisterIn
+
+
+class PasswordResetTests(unittest.TestCase):
+    def test_registration_hashes_recovery_answer(self):
+        saved = {}
+
+        def insert_one(document):
+            saved.update(document)
+            return SimpleNamespace(inserted_id=ObjectId())
+
+        fake_db = SimpleNamespace(users=SimpleNamespace(insert_one=insert_one))
+        data = RegisterIn(
+            email="ada@example.com",
+            password="test-password-123",
+            display_name="Ada",
+            recovery_question="What is my private phrase?",
+            recovery_answer="  Blue   River  ",
+        )
+
+        with patch.object(auth, "db", fake_db):
+            auth.register(data)
+
+        self.assertNotIn("recovery_answer", saved)
+        self.assertNotEqual(saved["recovery_answer_hash"], "blue river")
+        self.assertTrue(verify_password("blue river", saved["recovery_answer_hash"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
 </file>
 
 <file path="backend/app/api/routes/auth.py">
@@ -1756,1247 +3076,6 @@ def reset_password(data:PasswordResetIn):
     if result.matched_count == 0:
         raise HTTPException(400,'This password reset link is invalid or has expired. Request a new link.')
     return {'message':'Password reset successfully. You can now sign in.'}
-</file>
-
-<file path="backend/tests/test_auth_password_reset.py">
-import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
-
-from bson import ObjectId
-
-from app.api.routes import auth
-from app.core.security import verify_password
-from app.models.schemas import RegisterIn
-
-
-class PasswordResetTests(unittest.TestCase):
-    def test_registration_hashes_recovery_answer(self):
-        saved = {}
-
-        def insert_one(document):
-            saved.update(document)
-            return SimpleNamespace(inserted_id=ObjectId())
-
-        fake_db = SimpleNamespace(users=SimpleNamespace(insert_one=insert_one))
-        data = RegisterIn(
-            email="ada@example.com",
-            password="test-password-123",
-            display_name="Ada",
-            recovery_question="What is my private phrase?",
-            recovery_answer="  Blue   River  ",
-        )
-
-        with patch.object(auth, "db", fake_db):
-            auth.register(data)
-
-        self.assertNotIn("recovery_answer", saved)
-        self.assertNotEqual(saved["recovery_answer_hash"], "blue river")
-        self.assertTrue(verify_password("blue river", saved["recovery_answer_hash"]))
-
-
-if __name__ == "__main__":
-    unittest.main()
-</file>
-
-<file path="frontend/src/App.tsx">
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Clock3,
-  History,
-  Image,
-  LayoutDashboard,
-  LogOut,
-  Mic,
-  Sparkles,
-  Wand2,
-} from 'lucide-react';
-import { api, getToken } from './api';
-
-type User = {
-  id: string;
-  email: string;
-  display_name: string;
-  has_recovery_question: boolean;
-};
-
-type CreationKind = 'text' | 'speech' | 'image';
-type AuthMode = 'register' | 'login' | 'forgot' | 'question' | 'reset';
-
-type GenerationOutput = {
-  status?: string;
-  text?: string;
-  message?: string;
-  media_url?: string;
-};
-
-type Generation = {
-  id: string;
-  kind: string;
-  prompt: string;
-  output?: GenerationOutput;
-  created_at?: string;
-};
-
-type Usage = {
-  used: number;
-  limit: number;
-};
-
-type AuthResponse = {
-  access_token: string;
-  user: User;
-};
-
-const generationKinds: Array<{
-  id: CreationKind;
-  label: string;
-  description: string;
-  Icon: typeof Sparkles;
-}> = [
-  { id: 'text', label: 'Text', description: 'Ideas into words', Icon: Sparkles },
-  { id: 'speech', label: 'Voice', description: 'Words into audio', Icon: Mic },
-  { id: 'image', label: 'Image', description: 'Ideas into visuals', Icon: Image },
-];
-
-const promptLabels: Record<CreationKind, string> = {
-  text: 'What would you like to create?',
-  speech: 'What should your voiceover say?',
-  image: 'Describe the image you have in mind',
-};
-
-const promptPlaceholders: Record<CreationKind, string> = {
-  text: 'A warm, memorable welcome message for a neighbourhood food business in Lagos…',
-  speech: 'Write or paste the words you want to hear spoken…',
-  image: 'A lively market at golden hour, with rich green and warm gold details…',
-};
-
-function renderInlineText(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*.+?\*\*|__.+?__|`[^`]+`|\*[^*]+?\*|_[^_]+?_)/g);
-
-  return parts.map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
-    }
-
-    if (part.startsWith('__') && part.endsWith('__')) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
-    }
-
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index}>{part.slice(1, -1)}</code>;
-    }
-
-    if (part.startsWith('*') && part.endsWith('*')) {
-      return <em key={index}>{part.slice(1, -1)}</em>;
-    }
-
-    if (part.startsWith('_') && part.endsWith('_')) {
-      return <em key={index}>{part.slice(1, -1)}</em>;
-    }
-
-    return <Fragment key={index}>{part}</Fragment>;
-  });
-}
-
-function FormattedText({ text }: { text: string }) {
-  const blocks = text.trim().split(/\n\s*\n/).filter(Boolean);
-
-  return (
-    <div className="result-text formatted-text">
-      {blocks.map((block, index) => {
-        const lines = block.split('\n').map((line) => line.trim());
-        const heading = lines.length === 1 ? /^(#{1,6})\s+(.+)$/.exec(lines[0]) : null;
-
-        if (heading) {
-          return (
-            <h3 key={index}>
-              {renderInlineText(heading[2])}
-            </h3>
-          );
-        }
-
-        if (lines.every((line) => /^>\s?/.test(line))) {
-          return (
-            <blockquote key={index}>
-              {renderInlineText(lines.map((line) => line.replace(/^>\s?/, '')).join(' '))}
-            </blockquote>
-          );
-        }
-
-        const listItemPattern = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/;
-        if (lines.every((line) => listItemPattern.test(line))) {
-          const ordered = /^\s*\d+[.)]\s+/.test(lines[0]);
-          const items = lines.map((line) => line.replace(listItemPattern, ''));
-
-          return ordered ? (
-            <ol key={index}>
-              {items.map((item, itemIndex) => (
-                <li key={itemIndex}>{renderInlineText(item)}</li>
-              ))}
-            </ol>
-          ) : (
-            <ul key={index}>
-              {items.map((item, itemIndex) => (
-                <li key={itemIndex}>{renderInlineText(item)}</li>
-              ))}
-            </ul>
-          );
-        }
-
-        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(block.trim())) {
-          return <hr key={index} />;
-        }
-
-        return <p key={index}>{renderInlineText(lines.join(' '))}</p>;
-      })}
-    </div>
-  );
-}
-
-function readStoredUser(): User | null {
-  try {
-    const stored = localStorage.getItem('av_user');
-    if (!stored) return null;
-
-    const value: unknown = JSON.parse(stored);
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      'id' in value &&
-      'email' in value &&
-      'display_name' in value &&
-      typeof value.id === 'string' &&
-      typeof value.email === 'string' &&
-      typeof value.display_name === 'string'
-    ) {
-      return {
-        id: value.id,
-        email: value.email,
-        display_name: value.display_name,
-        has_recovery_question:
-          'has_recovery_question' in value && value.has_recovery_question === true,
-      };
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
-}
-
-function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0] ?? '')
-    .join('')
-    .toUpperCase();
-}
-
-function formatDate(value?: string): string {
-  if (!value) return 'Just now';
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Recently';
-
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
-}
-
-function mediaUrl(path: string): string {
-  const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1')
-    .replace(/\/+$/, '')
-    .replace(/\/api\/v1$/, '');
-  return `${apiBase}${path}`;
-}
-
-function BrandMark({ compact = false }: { compact?: boolean }) {
-  return (
-    <div className={`brand-lockup${compact ? ' brand-lockup-compact' : ''}`}>
-      <span className="brand-mark" aria-hidden="true">
-        <span>A</span>
-        <span>V</span>
-      </span>
-      <span className="brand-name">
-        AfriVoice<span>AI</span>
-      </span>
-    </div>
-  );
-}
-
-function AuthScreen({
-  onAuthenticated,
-}: {
-  onAuthenticated: (user: User) => void;
-}) {
-  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset_token') || '');
-  const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : 'register');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [name, setName] = useState('');
-  const [recoveryQuestion, setRecoveryQuestion] = useState('');
-  const [recoveryAnswer, setRecoveryAnswer] = useState('');
-  const [recoveryPrompt, setRecoveryPrompt] = useState('');
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (resetToken) {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-  }, [resetToken]);
-
-  async function beginRecoveryWithQuestion() {
-    const response = await api<{ question: string | null; available: boolean }>(
-      '/auth/recovery-question',
-      {
-        method: 'POST',
-        body: JSON.stringify({ email }),
-      },
-    );
-    if (!response.available || !response.question) {
-      // Deliberately generic: do not reveal whether the email exists.
-      setSuccess(
-        'If an account exists for this email with a recovery question, continue below. Otherwise, request an email reset link.',
-      );
-      setRecoveryPrompt('');
-      setMode('forgot');
-      return;
-    }
-    setRecoveryPrompt(response.question);
-    setMode('question');
-  }
-
-  async function sendEmailResetLink() {
-    setBusy(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      await api('/auth/forgot-password', {
-        method: 'POST',
-        body: JSON.stringify({ email }),
-      });
-      setSuccess('If an account exists for this email, a password reset link will be sent.');
-    } catch (requestError) {
-      setError(errorMessage(requestError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      if (mode === 'forgot') {
-        await beginRecoveryWithQuestion();
-        return;
-      }
-
-      if (mode === 'question') {
-        if (password !== confirmPassword) {
-          setError('Passwords do not match.');
-          return;
-        }
-        await api('/auth/reset-password-question', {
-          method: 'POST',
-          body: JSON.stringify({ email, answer: recoveryAnswer, password }),
-        });
-        setMode('login');
-        setPassword('');
-        setConfirmPassword('');
-        setRecoveryAnswer('');
-        setSuccess('Your password has been reset. Sign in with your new password.');
-        return;
-      }
-
-      if (mode === 'reset') {
-        if (password !== confirmPassword) {
-          setError('Passwords do not match.');
-          return;
-        }
-        await api('/auth/reset-password', {
-          method: 'POST',
-          body: JSON.stringify({ token: resetToken, password }),
-        });
-        setMode('login');
-        setPassword('');
-        setConfirmPassword('');
-        setSuccess('Your password has been reset. Sign in with your new password.');
-        return;
-      }
-
-      const body = mode === 'register'
-        ? {
-            email,
-            password,
-            display_name: name,
-            recovery_question: recoveryQuestion,
-            recovery_answer: recoveryAnswer,
-          }
-        : { email, password };
-      const response = await api<AuthResponse>(`/auth/${mode}`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-
-      localStorage.setItem('av_token', response.access_token);
-      localStorage.setItem('av_user', JSON.stringify(response.user));
-      onAuthenticated(response.user);
-    } catch (requestError) {
-      setError(errorMessage(requestError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const isRegistering = mode === 'register';
-  const isLoggingIn = mode === 'login';
-  const isRequestingReset = mode === 'forgot';
-  const isRecoveringWithQuestion = mode === 'question';
-  const isResettingPassword = mode === 'reset';
-  const showsPassword =
-    isRegistering || isLoggingIn || isRecoveringWithQuestion || isResettingPassword;
-
-  return (
-    <main className="auth-page">
-      <section className="auth-story" aria-label="About AfriVoiceAI">
-        <BrandMark />
-        <div className="auth-story-copy">
-          <span className="eyebrow eyebrow-on-dark">A CREATIVE SPACE FOR AFRICAN VOICES</span>
-          <h1>
-            Your ideas,
-            <br />
-            <span>made for more.</span>
-          </h1>
-          <p>
-            Find your words, shape your story, and bring your next idea to life.
-          </p>
-        </div>
-        <div className="story-art" aria-hidden="true">
-          <div className="story-orbit story-orbit-one" />
-          <div className="story-orbit story-orbit-two" />
-          <div className="story-sun" />
-          <div className="story-card">
-            <Sparkles size={17} />
-            <span>Made for your next big idea</span>
-            <ArrowRight size={16} />
-          </div>
-        </div>
-        <p className="auth-story-footer">CREATE WITH CULTURE. SHARE WITH CONFIDENCE.</p>
-      </section>
-
-      <section className="auth-panel">
-        <div className="auth-mobile-brand">
-          <BrandMark compact />
-        </div>
-        <div className="auth-form-wrap">
-          <span className="eyebrow">
-            {isRegistering ? 'YOUR STUDIO STARTS HERE' : isLoggingIn ? 'WELCOME BACK' : 'ACCOUNT RECOVERY'}
-          </span>
-          <h2>
-            {isRegistering
-              ? 'Create your account'
-              : isLoggingIn
-                ? 'Sign in to your studio'
-                : isRequestingReset
-                  ? 'Reset your password'
-                  : isRecoveringWithQuestion
-                    ? 'Answer your recovery question'
-                    : 'Choose a new password'}
-          </h2>
-          <p className="auth-intro">
-            {isRegistering
-              ? 'A little space for all the ideas you’re ready to make real.'
-              : isLoggingIn
-                ? 'Pick up where your creativity left off.'
-                : isRequestingReset
-                  ? 'Enter your email to continue with your recovery question.'
-                  : isRecoveringWithQuestion
-                    ? 'Answer the recovery question you created when you signed up.'
-                    : 'Choose a new password for your AfriVoiceAI account.'}
-          </p>
-
-          <form className="auth-form" onSubmit={handleSubmit}>
-            {isRegistering && (
-              <label className="field" htmlFor="display-name">
-                <span>Your name</span>
-                <input
-                  autoComplete="name"
-                  id="display-name"
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="e.g. Ada Okafor"
-                  required
-                  value={name}
-                />
-              </label>
-            )}
-            {!isResettingPassword && (
-              <label className="field" htmlFor="email">
-                <span>Email address</span>
-                <input
-                  autoComplete="email"
-                  id="email"
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  required
-                  readOnly={isRecoveringWithQuestion}
-                  type="email"
-                  value={email}
-                />
-              </label>
-            )}
-            {isRegistering && (
-              <>
-                <label className="field" htmlFor="recovery-question">
-                  <span>Your recovery question</span>
-                  <input
-                    autoComplete="off"
-                    id="recovery-question"
-                    maxLength={160}
-                    minLength={8}
-                    onChange={(event) => setRecoveryQuestion(event.target.value)}
-                    placeholder="Create a question only you can answer"
-                    required
-                    value={recoveryQuestion}
-                  />
-                </label>
-                <label className="field" htmlFor="recovery-answer">
-                  <span>Your private answer</span>
-                  <input
-                    autoComplete="off"
-                    id="recovery-answer"
-                    maxLength={128}
-                    minLength={8}
-                    onChange={(event) => setRecoveryAnswer(event.target.value)}
-                    placeholder="Use a private, memorable phrase"
-                    required
-                    type="password"
-                    value={recoveryAnswer}
-                  />
-                  <small className="field-hint">
-                    Avoid facts others could find or guess. Your answer is stored as a hash.
-                  </small>
-                </label>
-              </>
-            )}
-            {isRecoveringWithQuestion && (
-              <>
-                <p className="recovery-question-prompt">{recoveryPrompt}</p>
-                <label className="field" htmlFor="recovery-answer">
-                  <span>Your private answer</span>
-                  <input
-                    autoComplete="off"
-                    id="recovery-answer"
-                    maxLength={128}
-                    minLength={8}
-                    onChange={(event) => setRecoveryAnswer(event.target.value)}
-                    required
-                    type="password"
-                    value={recoveryAnswer}
-                  />
-                </label>
-              </>
-            )}
-            {showsPassword && (
-              <label className="field" htmlFor="password">
-                <span>{isResettingPassword ? 'New password' : 'Password'}</span>
-                <input
-                  autoComplete={isLoggingIn ? 'current-password' : 'new-password'}
-                  id="password"
-                  minLength={8}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="At least 8 characters"
-                  required
-                  type="password"
-                  value={password}
-                />
-              </label>
-            )}
-            {isResettingPassword && (
-              <label className="field" htmlFor="confirm-password">
-                <span>Confirm new password</span>
-                <input
-                  autoComplete="new-password"
-                  id="confirm-password"
-                  minLength={8}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Enter your new password again"
-                  required
-                  type="password"
-                  value={confirmPassword}
-                />
-              </label>
-            )}
-            {isRecoveringWithQuestion && (
-              <label className="field" htmlFor="confirm-password">
-                <span>Confirm new password</span>
-                <input
-                  autoComplete="new-password"
-                  id="confirm-password"
-                  minLength={8}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Enter your new password again"
-                  required
-                  type="password"
-                  value={confirmPassword}
-                />
-              </label>
-            )}
-            {isRequestingReset && (
-              <button
-                className="text-button forgot-password"
-                disabled={busy || !email}
-                onClick={sendEmailResetLink}
-                type="button"
-              >
-                Send me an email reset link instead
-              </button>
-            )}
-            {isLoggingIn && (
-              <button
-                className="text-button forgot-password"
-                onClick={() => {
-                  setMode('forgot');
-                  setError('');
-                  setSuccess('');
-                }}
-                type="button"
-              >
-                Forgot password?
-              </button>
-            )}
-
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            {success && (
-              <p className="form-success" role="status">
-                {success}
-              </p>
-            )}
-
-            <button className="button button-primary auth-submit" disabled={busy} type="submit">
-              <span>
-                {busy
-                  ? 'Please wait…'
-                  : isRegistering
-                    ? 'Create my account'
-                    : isLoggingIn
-                      ? 'Sign in'
-                      : isRequestingReset
-                        ? 'Continue with recovery question'
-                        : isRecoveringWithQuestion
-                          ? 'Reset password'
-                        : 'Update password'}
-              </span>
-              {!busy && <ArrowRight size={17} />}
-            </button>
-          </form>
-
-          <p className="auth-switch">
-            {isRegistering || isLoggingIn ? (
-              <>
-                {isRegistering ? 'Already have an account?' : 'New to AfriVoiceAI?'}{' '}
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    setMode(isRegistering ? 'login' : 'register');
-                    setError('');
-                    setSuccess('');
-                  }}
-                  type="button"
-                >
-                  {isRegistering ? 'Sign in' : 'Create an account'}
-                </button>
-              </>
-            ) : (
-              <button
-                className="text-button"
-                onClick={() => {
-                  setMode(isRecoveringWithQuestion ? 'forgot' : 'login');
-                  setError('');
-                  setSuccess('');
-                }}
-                type="button"
-              >
-                {isRecoveringWithQuestion ? 'Use email reset instead' : 'Back to sign in'}
-              </button>
-            )}
-          </p>
-          <p className="auth-note">
-            <Sparkles aria-hidden="true" size={14} />
-            An early preview for ideas in progress.
-          </p>
-        </div>
-      </section>
-    </main>
-  );
-}
-
-function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
-  const [kind, setKind] = useState<CreationKind>('text');
-  const [prompt, setPrompt] = useState(
-    'Create a friendly welcome message for a Nigerian small business.',
-  );
-  const [language, setLanguage] = useState('en-NG');
-  const [result, setResult] = useState<GenerationOutput | null>(null);
-  const [history, setHistory] = useState<Generation[]>([]);
-  const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [hasRecoveryQuestion, setHasRecoveryQuestion] = useState(user.has_recovery_question);
-  const [showRecoverySetup, setShowRecoverySetup] = useState(false);
-  const [recoveryQuestion, setRecoveryQuestion] = useState('');
-  const [recoveryAnswer, setRecoveryAnswer] = useState('');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [recoveryError, setRecoveryError] = useState('');
-  const [recoverySuccess, setRecoverySuccess] = useState('');
-  const [savingRecovery, setSavingRecovery] = useState(false);
-
-  async function refreshWorkspace() {
-    const [recentGenerations, monthlyUsage] = await Promise.all([
-      api<Generation[]>('/generations'),
-      api<Usage>('/generations/usage'),
-    ]);
-    setHistory(recentGenerations);
-    setUsage(monthlyUsage);
-  }
-
-  useEffect(() => {
-    if (!getToken()) return;
-
-    let active = true;
-    Promise.all([api<Generation[]>('/generations'), api<Usage>('/generations/usage')])
-      .then(([recentGenerations, monthlyUsage]) => {
-        if (!active) return;
-        setHistory(recentGenerations);
-        setUsage(monthlyUsage);
-      })
-      .catch((requestError: unknown) => {
-        if (active) setError(errorMessage(requestError));
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  async function handleGenerate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    setResult(null);
-
-    try {
-      if (kind !== 'text') {
-        const feature = kind === 'speech' ? 'Voice' : 'Image';
-        setResult({
-          status: 'coming_soon',
-          message: `${feature} generation is still in progress. Please check back later.`,
-        });
-        return;
-      }
-
-      const response = await api<{ output: GenerationOutput }>('/generations', {
-        method: 'POST',
-        body: JSON.stringify({ kind, prompt, language }),
-      });
-      setResult(response.output);
-      await refreshWorkspace();
-    } catch (requestError) {
-      setError(errorMessage(requestError));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRecoverySetup(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSavingRecovery(true);
-    setRecoveryError('');
-    setRecoverySuccess('');
-
-    try {
-      await api('/auth/recovery-question', {
-        method: 'PUT',
-        body: JSON.stringify({
-          current_password: currentPassword,
-          question: recoveryQuestion,
-          answer: recoveryAnswer,
-        }),
-      });
-      setHasRecoveryQuestion(true);
-      setShowRecoverySetup(false);
-      setRecoveryQuestion('');
-      setRecoveryAnswer('');
-      setCurrentPassword('');
-      setRecoverySuccess('Your recovery question is saved.');
-    } catch (requestError) {
-      setRecoveryError(errorMessage(requestError));
-    } finally {
-      setSavingRecovery(false);
-    }
-  }
-
-  const firstName = user.display_name.trim().split(/\s+/)[0] || 'Creator';
-  const remainingAttempts = Math.max(usage.limit - usage.used, 0);
-  const usagePercent =
-    usage.limit > 0 ? Math.min((usage.used / usage.limit) * 100, 100) : 0;
-  const resultImage =
-    result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
-  const resultComingSoon = result?.status === 'coming_soon';
-
-  function chooseKind(nextKind: CreationKind) {
-    setKind(nextKind);
-    setResult(null);
-    setError('');
-  }
-
-  return (
-    <div className="studio-shell">
-      <aside className="sidebar">
-        <BrandMark />
-        <div className="sidebar-divider" />
-        <span className="sidebar-label">YOUR WORKSPACE</span>
-        <nav className="sidebar-nav" aria-label="Workspace navigation">
-          <a className="sidebar-link active" href="#studio">
-            <LayoutDashboard aria-hidden="true" size={18} />
-            <span>Studio</span>
-            <span className="nav-indicator" />
-          </a>
-          <a className="sidebar-link" href="#recent">
-            <History aria-hidden="true" size={18} />
-            <span>Recent creations</span>
-          </a>
-        </nav>
-
-        <div className="sidebar-spacer" />
-
-        <section className="usage-card" aria-label="Monthly generation usage">
-          <div className="usage-heading">
-            <span>This month</span>
-            <Sparkles aria-hidden="true" size={15} />
-          </div>
-          <div className="usage-count">
-            <strong>{usage.used}</strong>
-            <span>of {usage.limit} generations</span>
-          </div>
-          <div
-            aria-label={`${Math.round(usagePercent)} percent of monthly generations used`}
-            className="usage-track"
-            role="progressbar"
-            aria-valuemax={100}
-            aria-valuemin={0}
-            aria-valuenow={Math.round(usagePercent)}
-          >
-            <span style={{ width: `${usagePercent}%` }} />
-          </div>
-          <p>Your creative allowance resets monthly.</p>
-        </section>
-
-        <div className="profile-row">
-          <span className="avatar">{initials(user.display_name)}</span>
-          <span className="profile-copy">
-            <strong>{user.display_name}</strong>
-            <small>Creator account</small>
-          </span>
-          <button
-            aria-label="Sign out"
-            className="icon-button signout-button"
-            onClick={onSignOut}
-            title="Sign out"
-            type="button"
-          >
-            <LogOut aria-hidden="true" size={17} />
-          </button>
-        </div>
-      </aside>
-
-      <div className="studio-main">
-        <header className="topbar">
-          <div className="mobile-brand">
-            <BrandMark compact />
-          </div>
-          <nav className="mobile-nav" aria-label="Workspace navigation">
-            <a href="#studio">Studio</a>
-            <a href="#recent">Recent</a>
-          </nav>
-          <div className="topbar-status">
-            <span className="status-dot" />
-            <span>Early access</span>
-          </div>
-          <div className="topbar-profile">
-            <span className="avatar avatar-small">{initials(user.display_name)}</span>
-            <span>{firstName}</span>
-          </div>
-          <button
-            aria-label="Sign out"
-            className="icon-button mobile-signout"
-            onClick={onSignOut}
-            title="Sign out"
-            type="button"
-          >
-            <LogOut aria-hidden="true" size={16} />
-            <span>Sign out</span>
-          </button>
-        </header>
-
-        <main className="studio-content" id="studio">
-          <div
-            aria-label={`${remainingAttempts} of ${usage.limit} monthly attempts left. Resets monthly.`}
-            className="mobile-usage"
-          >
-            <Sparkles aria-hidden="true" size={17} />
-            <span>
-              <strong>{remainingAttempts} of {usage.limit} attempts left</strong>
-              <small>Your allowance resets monthly.</small>
-            </span>
-          </div>
-          <section className="welcome-section">
-            <div className="welcome-copy">
-              <span className="eyebrow">YOUR CREATIVE WORKSPACE</span>
-              <h1>
-                Good to see you, <span>{firstName}.</span>
-              </h1>
-              <p>What would you like to bring to life today?</p>
-            </div>
-            <div className="welcome-seal" aria-hidden="true">
-              <span>MADE</span>
-              <Sparkles size={19} />
-              <span>TO CREATE</span>
-            </div>
-          </section>
-
-          {(!hasRecoveryQuestion || showRecoverySetup) && (
-            <section className="recovery-setup card" aria-labelledby="recovery-setup-title">
-              <div className="recovery-setup-heading">
-                <div>
-                  <span className="eyebrow">ACCOUNT RECOVERY</span>
-                  <h2 id="recovery-setup-title">Add a recovery question</h2>
-                  <p>
-                    Existing accounts can keep using email reset until this is set up. Choose an
-                    answer others cannot easily guess.
-                  </p>
-                </div>
-                {!showRecoverySetup && (
-                  <button
-                    className="button button-secondary"
-                    onClick={() => {
-                      setShowRecoverySetup(true);
-                      setRecoveryError('');
-                    }}
-                    type="button"
-                  >
-                    Set up recovery
-                  </button>
-                )}
-              </div>
-              {showRecoverySetup && (
-                <form className="recovery-setup-form" onSubmit={handleRecoverySetup}>
-                  <label className="field" htmlFor="account-recovery-question">
-                    <span>Your recovery question</span>
-                    <input
-                      autoComplete="off"
-                      id="account-recovery-question"
-                      maxLength={160}
-                      minLength={8}
-                      onChange={(event) => setRecoveryQuestion(event.target.value)}
-                      placeholder="Create a question only you can answer"
-                      required
-                      value={recoveryQuestion}
-                    />
-                  </label>
-                  <label className="field" htmlFor="account-recovery-answer">
-                    <span>Your private answer</span>
-                    <input
-                      autoComplete="off"
-                      id="account-recovery-answer"
-                      maxLength={128}
-                      minLength={8}
-                      onChange={(event) => setRecoveryAnswer(event.target.value)}
-                      placeholder="Use a private, memorable phrase"
-                      required
-                      type="password"
-                      value={recoveryAnswer}
-                    />
-                  </label>
-                  <label className="field" htmlFor="account-current-password">
-                    <span>Current password</span>
-                    <input
-                      autoComplete="current-password"
-                      id="account-current-password"
-                      onChange={(event) => setCurrentPassword(event.target.value)}
-                      required
-                      type="password"
-                      value={currentPassword}
-                    />
-                  </label>
-                  {recoveryError && (
-                    <p className="form-error" role="alert">{recoveryError}</p>
-                  )}
-                  <div className="recovery-setup-actions">
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setShowRecoverySetup(false)}
-                      type="button"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      className="button button-primary"
-                      disabled={savingRecovery}
-                      type="submit"
-                    >
-                      {savingRecovery ? 'Saving…' : 'Save recovery question'}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </section>
-          )}
-          {recoverySuccess && (
-            <p className="form-success recovery-success" role="status">{recoverySuccess}</p>
-          )}
-
-          <div className="studio-grid">
-            <section className="card composer-card" aria-labelledby="composer-title">
-              <div className="card-heading">
-                <div>
-                  <span className="eyebrow">CREATE SOMETHING NEW</span>
-                  <h2 id="composer-title">Start with an idea</h2>
-                </div>
-                <span className="preview-badge">
-                  <span className="status-dot" />
-                  MVP PREVIEW
-                </span>
-              </div>
-
-              <div className="creation-tabs" role="group" aria-label="Choose what to create">
-                {generationKinds.map(({ id, label, description, Icon }) => (
-                  <button
-                    aria-pressed={kind === id}
-                    className={`creation-tab${kind === id ? ' selected' : ''}`}
-                    key={id}
-                    onClick={() => chooseKind(id)}
-                    type="button"
-                  >
-                    <span className="tab-icon">
-                      <Icon aria-hidden="true" size={19} />
-                    </span>
-                    <span className="tab-copy">
-                      <strong>{label}</strong>
-                      <small>{description}</small>
-                    </span>
-                    {kind === id && <span className="tab-check"><CheckCircle2 size={16} /></span>}
-                  </button>
-                ))}
-              </div>
-
-              <form className="composer-form" onSubmit={handleGenerate}>
-                <label className="field prompt-field" htmlFor="creation-prompt">
-                  <span className="prompt-label-row">
-                    <span>{promptLabels[kind]}</span>
-                    <span className="optional-label">Be as specific as you like</span>
-                  </span>
-                  <textarea
-                    id="creation-prompt"
-                    onChange={(event) => setPrompt(event.target.value)}
-                    placeholder={promptPlaceholders[kind]}
-                    required
-                    rows={6}
-                    value={prompt}
-                  />
-                </label>
-
-                {kind === 'speech' && (
-                  <label className="field language-field" htmlFor="creation-language">
-                    <span>Voice language</span>
-                    <select
-                      id="creation-language"
-                      onChange={(event) => setLanguage(event.target.value)}
-                      value={language}
-                    >
-                      <option value="en-NG">Nigerian English · experimental</option>
-                      <option value="pcm">Nigerian Pidgin · not supported by baseline</option>
-                      <option value="yo">Yorùbá · not yet supported</option>
-                      <option value="ig">Igbo · not yet supported</option>
-                      <option value="ha">Hausa · not yet supported</option>
-                      <option value="en">English</option>
-                    </select>
-                  </label>
-                )}
-
-                <div className="composer-actions">
-                  <span className="quality-note">
-                    <Sparkles aria-hidden="true" size={15} />
-                    Model capabilities vary by language.
-                  </span>
-                  <button className="button button-primary generate-button" disabled={busy} type="submit">
-                    {busy ? (
-                      <span className="button-spinner" aria-hidden="true" />
-                    ) : (
-                      <Wand2 aria-hidden="true" size={17} />
-                    )}
-                    <span>{busy ? 'Creating…' : 'Generate'}</span>
-                    {!busy && <ArrowRight aria-hidden="true" size={16} />}
-                  </button>
-                </div>
-              </form>
-
-              {error && (
-                <p className="form-error workspace-error" role="alert">
-                  {error}
-                </p>
-              )}
-
-              {result && (
-                <section className="result-panel" aria-live="polite">
-                  <div className="result-heading">
-                    <span className={`result-icon${resultComingSoon ? ' result-icon-pending' : ''}`}>
-                      {resultComingSoon ? (
-                        <Clock3 aria-hidden="true" size={17} />
-                      ) : (
-                        <CheckCircle2 aria-hidden="true" size={17} />
-                      )}
-                    </span>
-                    <div>
-                      <strong>{resultComingSoon ? 'Coming soon' : 'Your creation is ready'}</strong>
-                      <small>
-                        {resultComingSoon
-                          ? 'Feature in progress'
-                          : result.status === 'demo'
-                            ? 'Sample output'
-                            : 'AI-generated draft'}
-                      </small>
-                    </div>
-                  </div>
-                  {result.text && <FormattedText text={result.text} />}
-                  {result.message && <p className="result-text">{result.message}</p>}
-                  {result.media_url &&
-                    (resultImage ? (
-                      <img
-                        alt="Generated result"
-                        className="generated-image"
-                        src={mediaUrl(result.media_url)}
-                      />
-                    ) : (
-                      <audio className="generated-audio" controls src={mediaUrl(result.media_url)} />
-                    ))}
-                </section>
-              )}
-            </section>
-
-            <aside className="right-rail">
-              <section className="idea-card">
-                <div className="idea-decoration" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <span className="idea-icon">
-                  <Sparkles aria-hidden="true" size={18} />
-                </span>
-                <span className="eyebrow eyebrow-on-dark">A NOTE FOR CREATORS</span>
-                <h2>Your voice is the starting point.</h2>
-                <p>
-                  Use AI as a creative partner. Review every result, then make it unmistakably yours.
-                </p>
-                <span className="idea-footer">
-                  CREATE WITH INTENTION <ArrowRight aria-hidden="true" size={15} />
-                </span>
-              </section>
-
-              <section className="card recent-card" id="recent" aria-labelledby="recent-title">
-                <div className="recent-heading">
-                  <div>
-                    <span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
-                    <h2 id="recent-title">Recent creations</h2>
-                  </div>
-                  <span className="recent-count">{history.length}</span>
-                </div>
-
-                {history.length === 0 ? (
-                  <div className="empty-history">
-                    <span className="empty-history-icon">
-                      <History aria-hidden="true" size={20} />
-                    </span>
-                    <strong>Your ideas will live here</strong>
-                    <p>Your latest creations will appear here when you start generating.</p>
-                    <a href="#studio">
-                      Start creating <ArrowRight aria-hidden="true" size={14} />
-                    </a>
-                  </div>
-                ) : (
-                  <ul className="history-list">
-                    {history.slice(0, 5).map((item) => (
-                      <li className="history-item" key={item.id}>
-                        <span className="history-kind-icon">
-                          {item.kind === 'speech' ? (
-                            <Mic aria-hidden="true" size={17} />
-                          ) : item.kind === 'image' ? (
-                            <Image aria-hidden="true" size={17} />
-                          ) : (
-                            <Sparkles aria-hidden="true" size={17} />
-                          )}
-                        </span>
-                        <span className="history-copy">
-                          <strong>{item.prompt}</strong>
-                          <small>
-                            {item.kind} <span>·</span> {formatDate(item.created_at)}
-                          </small>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </aside>
-          </div>
-
-          <footer className="studio-footer">
-            <span>AfriVoiceAI</span>
-            <span>Early MVP · Review AI outputs before publishing.</span>
-          </footer>
-        </main>
-      </div>
-    </div>
-  );
-}
-
-export default function App() {
-  const [user, setUser] = useState<User | null>(readStoredUser);
-
-  function handleSignOut() {
-    localStorage.removeItem('av_token');
-    localStorage.removeItem('av_user');
-    setUser(null);
-  }
-
-  if (!user) {
-    return <AuthScreen onAuthenticated={setUser} />;
-  }
-
-  return <Studio onSignOut={handleSignOut} user={user} />;
-}
 </file>
 
 <file path="frontend/src/styles.css">
@@ -4892,6 +4971,1313 @@ a {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+</file>
+
+<file path="frontend/src/App.tsx">
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  History,
+  Image,
+  LayoutDashboard,
+  LogOut,
+  Mic,
+  Sparkles,
+  Video,
+  Wand2,
+} from 'lucide-react';
+import { api, getToken } from './api';
+
+type User = {
+  id: string;
+  email: string;
+  display_name: string;
+  has_recovery_question: boolean;
+};
+
+type CreationKind = 'text' | 'speech' | 'image';
+type AuthMode = 'register' | 'login' | 'forgot' | 'question' | 'reset';
+
+type GenerationOutput = {
+  status?: string;
+  text?: string;
+  message?: string;
+  media_url?: string;
+};
+
+type Generation = {
+  id: string;
+  kind: string;
+  prompt: string;
+  output?: GenerationOutput;
+  created_at?: string;
+};
+
+type Usage = {
+  used: number;
+  limit: number;
+};
+
+type AuthResponse = {
+  access_token: string;
+  user: User;
+};
+
+const generationKinds: Array<{
+  id: CreationKind;
+  label: string;
+  description: string;
+  Icon: typeof Sparkles;
+}> = [
+  { id: 'text', label: 'Text', description: 'Ideas into words', Icon: Sparkles },
+  { id: 'speech', label: 'Voice', description: 'Words into audio', Icon: Mic },
+  { id: 'image', label: 'Image', description: 'Ideas into visuals', Icon: Image },
+];
+
+const promptLabels: Record<CreationKind, string> = {
+  text: 'What would you like to create?',
+  speech: 'What should your voiceover say?',
+  image: 'Describe the image you have in mind',
+};
+
+const promptPlaceholders: Record<CreationKind, string> = {
+  text: 'A warm, memorable welcome message for a neighbourhood food business in Lagos…',
+  speech: 'Write or paste the words you want to hear spoken…',
+  image: 'A lively market at golden hour, with rich green and warm gold details…',
+};
+
+function renderInlineText(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*.+?\*\*|__.+?__|`[^`]+`|\*[^*]+?\*|_[^_]+?_)/g);
+
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+
+    if (part.startsWith('__') && part.endsWith('__')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index}>{part.slice(1, -1)}</code>;
+    }
+
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+
+    if (part.startsWith('_') && part.endsWith('_')) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+}
+
+function FormattedText({ text }: { text: string }) {
+  const blocks = text.trim().split(/\n\s*\n/).filter(Boolean);
+
+  return (
+    <div className="result-text formatted-text">
+      {blocks.map((block, index) => {
+        const lines = block.split('\n').map((line) => line.trim());
+        const heading = lines.length === 1 ? /^(#{1,6})\s+(.+)$/.exec(lines[0]) : null;
+
+        if (heading) {
+          return <h3 key={index}>{renderInlineText(heading[2])}</h3>;
+        }
+
+        if (lines.every((line) => /^>\s?/.test(line))) {
+          return (
+            <blockquote key={index}>
+              {renderInlineText(lines.map((line) => line.replace(/^>\s?/, '')).join(' '))}
+            </blockquote>
+          );
+        }
+
+        const listItemPattern = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/;
+
+        if (lines.every((line) => listItemPattern.test(line))) {
+          const ordered = /^\s*\d+[.)]\s+/.test(lines[0]);
+          const items = lines.map((line) => line.replace(listItemPattern, ''));
+
+          return ordered ? (
+            <ol key={index}>
+              {items.map((item, itemIndex) => (
+                <li key={itemIndex}>{renderInlineText(item)}</li>
+              ))}
+            </ol>
+          ) : (
+            <ul key={index}>
+              {items.map((item, itemIndex) => (
+                <li key={itemIndex}>{renderInlineText(item)}</li>
+              ))}
+            </ul>
+          );
+        }
+
+        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(block.trim())) {
+          return <hr key={index} />;
+        }
+
+        return <p key={index}>{renderInlineText(lines.join(' '))}</p>;
+      })}
+    </div>
+  );
+}
+
+function readStoredUser(): User | null {
+  try {
+    const stored = localStorage.getItem('av_user');
+    if (!stored) return null;
+
+    const value: unknown = JSON.parse(stored);
+
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      'id' in value &&
+      'email' in value &&
+      'display_name' in value &&
+      typeof value.id === 'string' &&
+      typeof value.email === 'string' &&
+      typeof value.display_name === 'string'
+    ) {
+      return {
+        id: value.id,
+        email: value.email,
+        display_name: value.display_name,
+        has_recovery_question:
+          'has_recovery_question' in value && value.has_recovery_question === true,
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+}
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+function formatDate(value?: string): string {
+  if (!value) return 'Just now';
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Recently';
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function mediaUrl(path: string): string {
+  const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1')
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/, '');
+
+  return `${apiBase}${path}`;
+}
+
+function BrandMark({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`brand-lockup${compact ? ' brand-lockup-compact' : ''}`}>
+      <span className="brand-mark" aria-hidden="true">
+        <span>A</span>
+        <span>V</span>
+      </span>
+      <span className="brand-name">
+        AfriVoice<span>AI</span>
+      </span>
+    </div>
+  );
+}
+
+function AuthScreen({
+  onAuthenticated,
+}: {
+  onAuthenticated: (user: User) => void;
+}) {
+  const [resetToken] = useState(
+    () => new URLSearchParams(window.location.search).get('reset_token') || '',
+  );
+  const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : 'register');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [name, setName] = useState('');
+  const [recoveryQuestion, setRecoveryQuestion] = useState('');
+  const [recoveryAnswer, setRecoveryAnswer] = useState('');
+  const [recoveryPrompt, setRecoveryPrompt] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (resetToken) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, [resetToken]);
+
+  async function beginRecoveryWithQuestion() {
+    const response = await api<{ question: string | null; available: boolean }>(
+      '/auth/recovery-question',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      },
+    );
+
+    if (!response.available || !response.question) {
+      setSuccess(
+        'If an account exists for this email with a recovery question, continue below. Otherwise, request an email reset link.',
+      );
+      setRecoveryPrompt('');
+      setMode('forgot');
+      return;
+    }
+
+    setRecoveryPrompt(response.question);
+    setMode('question');
+  }
+
+  async function sendEmailResetLink() {
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      await api('/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+
+      setSuccess('If an account exists for this email, a password reset link will be sent.');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      if (mode === 'forgot') {
+        await beginRecoveryWithQuestion();
+        return;
+      }
+
+      if (mode === 'question') {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+
+        await api('/auth/reset-password-question', {
+          method: 'POST',
+          body: JSON.stringify({ email, answer: recoveryAnswer, password }),
+        });
+
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setRecoveryAnswer('');
+        setSuccess('Your password has been reset. Sign in with your new password.');
+        return;
+      }
+
+      if (mode === 'reset') {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+
+        await api('/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ token: resetToken, password }),
+        });
+
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setSuccess('Your password has been reset. Sign in with your new password.');
+        return;
+      }
+
+      const body = mode === 'register'
+        ? {
+            email,
+            password,
+            display_name: name,
+            recovery_question: recoveryQuestion,
+            recovery_answer: recoveryAnswer,
+          }
+        : { email, password };
+
+      const response = await api<AuthResponse>(`/auth/${mode}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+
+      localStorage.setItem('av_token', response.access_token);
+      localStorage.setItem('av_user', JSON.stringify(response.user));
+      onAuthenticated(response.user);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isRegistering = mode === 'register';
+  const isLoggingIn = mode === 'login';
+  const isRequestingReset = mode === 'forgot';
+  const isRecoveringWithQuestion = mode === 'question';
+  const isResettingPassword = mode === 'reset';
+
+  const showsPassword =
+    isRegistering || isLoggingIn || isRecoveringWithQuestion || isResettingPassword;
+
+  return (
+    <main className="auth-page">
+      <section className="auth-story" aria-label="About AfriVoiceAI">
+        <BrandMark />
+
+        <div className="auth-story-copy">
+          <span className="eyebrow eyebrow-on-dark">A CREATIVE SPACE FOR AFRICAN VOICES</span>
+          <h1>
+            Your ideas,
+            <br />
+            <span>made for more.</span>
+          </h1>
+          <p>Find your words, shape your story, and bring your next idea to life.</p>
+        </div>
+
+        <div className="story-art" aria-hidden="true">
+          <div className="story-orbit story-orbit-one" />
+          <div className="story-orbit story-orbit-two" />
+          <div className="story-sun" />
+          <div className="story-card">
+            <Sparkles size={17} />
+            <span>Made for your next big idea</span>
+            <ArrowRight size={16} />
+          </div>
+        </div>
+
+        <p className="auth-story-footer">CREATE WITH CULTURE. SHARE WITH CONFIDENCE.</p>
+      </section>
+
+      <section className="auth-panel">
+        <div className="auth-mobile-brand">
+          <BrandMark compact />
+        </div>
+
+        <div className="auth-form-wrap">
+          <span className="eyebrow">
+            {isRegistering
+              ? 'YOUR STUDIO STARTS HERE'
+              : isLoggingIn
+                ? 'WELCOME BACK'
+                : 'ACCOUNT RECOVERY'}
+          </span>
+
+          <h2>
+            {isRegistering
+              ? 'Create your account'
+              : isLoggingIn
+                ? 'Sign in to your studio'
+                : isRequestingReset
+                  ? 'Reset your password'
+                  : isRecoveringWithQuestion
+                    ? 'Answer your recovery question'
+                    : 'Choose a new password'}
+          </h2>
+
+          <p className="auth-intro">
+            {isRegistering
+              ? 'A little space for all the ideas you’re ready to make real.'
+              : isLoggingIn
+                ? 'Pick up where your creativity left off.'
+                : isRequestingReset
+                  ? 'Enter your email to continue with your recovery question.'
+                  : isRecoveringWithQuestion
+                    ? 'Answer the recovery question you created when you signed up.'
+                    : 'Choose a new password for your AfriVoiceAI account.'}
+          </p>
+
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {isRegistering && (
+              <label className="field" htmlFor="display-name">
+                <span>Your name</span>
+                <input
+                  autoComplete="name"
+                  id="display-name"
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="e.g. Ada Okafor"
+                  required
+                  value={name}
+                />
+              </label>
+            )}
+
+            {!isResettingPassword && (
+              <label className="field" htmlFor="email">
+                <span>Email address</span>
+                <input
+                  autoComplete="email"
+                  id="email"
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  readOnly={isRecoveringWithQuestion}
+                  type="email"
+                  value={email}
+                />
+              </label>
+            )}
+
+            {isRegistering && (
+              <>
+                <label className="field" htmlFor="recovery-question">
+                  <span>Your recovery question</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-question"
+                    maxLength={160}
+                    minLength={8}
+                    onChange={(event) => setRecoveryQuestion(event.target.value)}
+                    placeholder="Create a question only you can answer"
+                    required
+                    value={recoveryQuestion}
+                  />
+                </label>
+
+                <label className="field" htmlFor="recovery-answer">
+                  <span>Your private answer</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-answer"
+                    maxLength={128}
+                    minLength={8}
+                    onChange={(event) => setRecoveryAnswer(event.target.value)}
+                    placeholder="Use a private, memorable phrase"
+                    required
+                    type="password"
+                    value={recoveryAnswer}
+                  />
+                  <small className="field-hint">
+                    Avoid facts others could find or guess. Your answer is stored as a hash.
+                  </small>
+                </label>
+              </>
+            )}
+
+            {isRecoveringWithQuestion && (
+              <>
+                <p className="recovery-question-prompt">{recoveryPrompt}</p>
+                <label className="field" htmlFor="recovery-answer">
+                  <span>Your private answer</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-answer"
+                    maxLength={128}
+                    minLength={8}
+                    onChange={(event) => setRecoveryAnswer(event.target.value)}
+                    required
+                    type="password"
+                    value={recoveryAnswer}
+                  />
+                </label>
+              </>
+            )}
+
+            {showsPassword && (
+              <label className="field" htmlFor="password">
+                <span>{isResettingPassword ? 'New password' : 'Password'}</span>
+                <input
+                  autoComplete={isLoggingIn ? 'current-password' : 'new-password'}
+                  id="password"
+                  minLength={8}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 8 characters"
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
+            )}
+
+            {isResettingPassword && (
+              <label className="field" htmlFor="confirm-password">
+                <span>Confirm new password</span>
+                <input
+                  autoComplete="new-password"
+                  id="confirm-password"
+                  minLength={8}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Enter your new password again"
+                  required
+                  type="password"
+                  value={confirmPassword}
+                />
+              </label>
+            )}
+
+            {isRecoveringWithQuestion && (
+              <label className="field" htmlFor="confirm-password">
+                <span>Confirm new password</span>
+                <input
+                  autoComplete="new-password"
+                  id="confirm-password"
+                  minLength={8}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Enter your new password again"
+                  required
+                  type="password"
+                  value={confirmPassword}
+                />
+              </label>
+            )}
+
+            {isRequestingReset && (
+              <button
+                className="text-button forgot-password"
+                disabled={busy || !email}
+                onClick={sendEmailResetLink}
+                type="button"
+              >
+                Send me an email reset link instead
+              </button>
+            )}
+
+            {isLoggingIn && (
+              <button
+                className="text-button forgot-password"
+                onClick={() => {
+                  setMode('forgot');
+                  setError('');
+                  setSuccess('');
+                }}
+                type="button"
+              >
+                Forgot password?
+              </button>
+            )}
+
+            {error && <p className="form-error" role="alert">{error}</p>}
+            {success && <p className="form-success" role="status">{success}</p>}
+
+            <button className="button button-primary auth-submit" disabled={busy} type="submit">
+              <span>
+                {busy
+                  ? 'Please wait…'
+                  : isRegistering
+                    ? 'Create my account'
+                    : isLoggingIn
+                      ? 'Sign in'
+                      : isRequestingReset
+                        ? 'Continue with recovery question'
+                        : isRecoveringWithQuestion
+                          ? 'Reset password'
+                          : 'Update password'}
+              </span>
+              {!busy && <ArrowRight size={17} />}
+            </button>
+          </form>
+
+          <p className="auth-switch">
+            {isRegistering || isLoggingIn ? (
+              <>
+                {isRegistering ? 'Already have an account?' : 'New to AfriVoiceAI?'}{' '}
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setMode(isRegistering ? 'login' : 'register');
+                    setError('');
+                    setSuccess('');
+                  }}
+                  type="button"
+                >
+                  {isRegistering ? 'Sign in' : 'Create an account'}
+                </button>
+              </>
+            ) : (
+              <button
+                className="text-button"
+                onClick={() => {
+                  setMode(isRecoveringWithQuestion ? 'forgot' : 'login');
+                  setError('');
+                  setSuccess('');
+                }}
+                type="button"
+              >
+                {isRecoveringWithQuestion ? 'Use email reset instead' : 'Back to sign in'}
+              </button>
+            )}
+          </p>
+
+          <p className="auth-note">
+            <Sparkles aria-hidden="true" size={14} />
+            An early preview for ideas in progress.
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const [kind, setKind] = useState<CreationKind>('text');
+  const [prompt, setPrompt] = useState(
+    'Create a friendly welcome message for a Nigerian small business.',
+  );
+  const [language, setLanguage] = useState('en-NG');
+
+  // Nigerian English voice selection. Female Ezinne is the default.
+  const [voice, setVoice] = useState('en-NG-EzinneNeural');
+
+  const [result, setResult] = useState<GenerationOutput | null>(null);
+  const [showPremium, setShowPremium] = useState(false);
+  const [history, setHistory] = useState<Generation[]>([]);
+  const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [hasRecoveryQuestion, setHasRecoveryQuestion] = useState(user.has_recovery_question);
+  const [showRecoverySetup, setShowRecoverySetup] = useState(false);
+  const [recoveryQuestion, setRecoveryQuestion] = useState('');
+  const [recoveryAnswer, setRecoveryAnswer] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [recoverySuccess, setRecoverySuccess] = useState('');
+  const [savingRecovery, setSavingRecovery] = useState(false);
+
+  async function refreshWorkspace() {
+    const [recentGenerations, monthlyUsage] = await Promise.all([
+      api<Generation[]>('/generations'),
+      api<Usage>('/generations/usage'),
+    ]);
+
+    setHistory(recentGenerations);
+    setUsage(monthlyUsage);
+  }
+
+  useEffect(() => {
+    if (!getToken()) return;
+
+    let active = true;
+
+    Promise.all([api<Generation[]>('/generations'), api<Usage>('/generations/usage')])
+      .then(([recentGenerations, monthlyUsage]) => {
+        if (!active) return;
+        setHistory(recentGenerations);
+        setUsage(monthlyUsage);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(errorMessage(requestError));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGenerate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setResult(null);
+
+    try {
+      // Send the selected voice only for speech generation.
+      const response = await api<{ output: GenerationOutput }>('/generations', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind,
+          prompt,
+          language,
+          ...(kind === 'speech' ? { voice } : {}),
+        }),
+      });
+
+      setResult(response.output);
+      await refreshWorkspace();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecoverySetup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingRecovery(true);
+    setRecoveryError('');
+    setRecoverySuccess('');
+
+    try {
+      await api('/auth/recovery-question', {
+        method: 'PUT',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          question: recoveryQuestion,
+          answer: recoveryAnswer,
+        }),
+      });
+
+      setHasRecoveryQuestion(true);
+      setShowRecoverySetup(false);
+      setRecoveryQuestion('');
+      setRecoveryAnswer('');
+      setCurrentPassword('');
+      setRecoverySuccess('Your recovery question is saved.');
+    } catch (requestError) {
+      setRecoveryError(errorMessage(requestError));
+    } finally {
+      setSavingRecovery(false);
+    }
+  }
+
+  const firstName = user.display_name.trim().split(/\s+/)[0] || 'Creator';
+  const remainingAttempts = Math.max(usage.limit - usage.used, 0);
+  const usagePercent =
+    usage.limit > 0 ? Math.min((usage.used / usage.limit) * 100, 100) : 0;
+
+  const resultImage =
+    result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
+
+  function chooseKind(nextKind: CreationKind) {
+    setKind(nextKind);
+    setShowPremium(false);
+    setResult(null);
+    setError('');
+  }
+
+  return (
+    <div className="studio-shell">
+      <aside className="sidebar">
+        <BrandMark />
+        <div className="sidebar-divider" />
+        <span className="sidebar-label">YOUR WORKSPACE</span>
+
+        <nav className="sidebar-nav" aria-label="Workspace navigation">
+          <a className="sidebar-link active" href="#studio">
+            <LayoutDashboard aria-hidden="true" size={18} />
+            <span>Studio</span>
+            <span className="nav-indicator" />
+          </a>
+          <a className="sidebar-link" href="#recent">
+            <History aria-hidden="true" size={18} />
+            <span>Recent creations</span>
+          </a>
+        </nav>
+
+        <div className="sidebar-spacer" />
+
+        <section className="usage-card" aria-label="Monthly generation usage">
+          <div className="usage-heading">
+            <span>This month</span>
+            <Sparkles aria-hidden="true" size={15} />
+          </div>
+          <div className="usage-count">
+            <strong>{usage.used}</strong>
+            <span>of {usage.limit} generations</span>
+          </div>
+          <div
+            aria-label={`${Math.round(usagePercent)} percent of monthly generations used`}
+            className="usage-track"
+            role="progressbar"
+            aria-valuemax={100}
+            aria-valuemin={0}
+            aria-valuenow={Math.round(usagePercent)}
+          >
+            <span style={{ width: `${usagePercent}%` }} />
+          </div>
+          <p>Your creative allowance resets monthly.</p>
+        </section>
+
+        <div className="profile-row">
+          <span className="avatar">{initials(user.display_name)}</span>
+          <span className="profile-copy">
+            <strong>{user.display_name}</strong>
+            <small>Creator account</small>
+          </span>
+          <button
+            aria-label="Sign out"
+            className="icon-button signout-button"
+            onClick={onSignOut}
+            title="Sign out"
+            type="button"
+          >
+            <LogOut aria-hidden="true" size={17} />
+          </button>
+        </div>
+      </aside>
+
+      <div className="studio-main">
+        <header className="topbar">
+          <div className="mobile-brand">
+            <BrandMark compact />
+          </div>
+
+          <nav className="mobile-nav" aria-label="Workspace navigation">
+            <a href="#studio">Studio</a>
+            <a href="#recent">Recent</a>
+          </nav>
+
+          <div className="topbar-status">
+            <span className="status-dot" />
+            <span>Early access</span>
+          </div>
+
+          <div className="topbar-profile">
+            <span className="avatar avatar-small">{initials(user.display_name)}</span>
+            <span>{firstName}</span>
+          </div>
+
+          <button
+            aria-label="Sign out"
+            className="icon-button mobile-signout"
+            onClick={onSignOut}
+            title="Sign out"
+            type="button"
+          >
+            <LogOut aria-hidden="true" size={16} />
+            <span>Sign out</span>
+          </button>
+        </header>
+
+        <main className="studio-content" id="studio">
+          <div
+            aria-label={`${remainingAttempts} of ${usage.limit} monthly attempts left. Resets monthly.`}
+            className="mobile-usage"
+          >
+            <Sparkles aria-hidden="true" size={17} />
+            <span>
+              <strong>{remainingAttempts} of {usage.limit} attempts left</strong>
+              <small>Your allowance resets monthly.</small>
+            </span>
+          </div>
+
+          <section className="welcome-section">
+            <div className="welcome-copy">
+              <span className="eyebrow">YOUR CREATIVE WORKSPACE</span>
+              <h1>
+                Good to see you, <span>{firstName}.</span>
+              </h1>
+              <p>What would you like to bring to life today?</p>
+            </div>
+
+            <div className="welcome-seal" aria-hidden="true">
+              <span>MADE</span>
+              <Sparkles size={19} />
+              <span>TO CREATE</span>
+            </div>
+          </section>
+
+          {(!hasRecoveryQuestion || showRecoverySetup) && (
+            <section className="recovery-setup card" aria-labelledby="recovery-setup-title">
+              <div className="recovery-setup-heading">
+                <div>
+                  <span className="eyebrow">ACCOUNT RECOVERY</span>
+                  <h2 id="recovery-setup-title">Add a recovery question</h2>
+                  <p>
+                    Existing accounts can keep using email reset until this is set up. Choose an
+                    answer others cannot easily guess.
+                  </p>
+                </div>
+
+                {!showRecoverySetup && (
+                  <button
+                    className="button button-secondary"
+                    onClick={() => {
+                      setShowRecoverySetup(true);
+                      setRecoveryError('');
+                    }}
+                    type="button"
+                  >
+                    Set up recovery
+                  </button>
+                )}
+              </div>
+
+              {showRecoverySetup && (
+                <form className="recovery-setup-form" onSubmit={handleRecoverySetup}>
+                  <label className="field" htmlFor="account-recovery-question">
+                    <span>Your recovery question</span>
+                    <input
+                      autoComplete="off"
+                      id="account-recovery-question"
+                      maxLength={160}
+                      minLength={8}
+                      onChange={(event) => setRecoveryQuestion(event.target.value)}
+                      placeholder="Create a question only you can answer"
+                      required
+                      value={recoveryQuestion}
+                    />
+                  </label>
+
+                  <label className="field" htmlFor="account-recovery-answer">
+                    <span>Your private answer</span>
+                    <input
+                      autoComplete="off"
+                      id="account-recovery-answer"
+                      maxLength={128}
+                      minLength={8}
+                      onChange={(event) => setRecoveryAnswer(event.target.value)}
+                      placeholder="Use a private, memorable phrase"
+                      required
+                      type="password"
+                      value={recoveryAnswer}
+                    />
+                  </label>
+
+                  <label className="field" htmlFor="account-current-password">
+                    <span>Current password</span>
+                    <input
+                      autoComplete="current-password"
+                      id="account-current-password"
+                      onChange={(event) => setCurrentPassword(event.target.value)}
+                      required
+                      type="password"
+                      value={currentPassword}
+                    />
+                  </label>
+
+                  {recoveryError && (
+                    <p className="form-error" role="alert">{recoveryError}</p>
+                  )}
+
+                  <div className="recovery-setup-actions">
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setShowRecoverySetup(false)}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      className="button button-primary"
+                      disabled={savingRecovery}
+                      type="submit"
+                    >
+                      {savingRecovery ? 'Saving…' : 'Save recovery question'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
+
+          {recoverySuccess && (
+            <p className="form-success recovery-success" role="status">
+              {recoverySuccess}
+            </p>
+          )}
+
+          <div className="studio-grid">
+            <section className="card composer-card" aria-labelledby="composer-title">
+              <div className="card-heading">
+                <div>
+                  <span className="eyebrow">CREATE SOMETHING NEW</span>
+                  <h2 id="composer-title">Start with an idea</h2>
+                </div>
+
+                <span className="preview-badge">
+                  <span className="status-dot" />
+                  MVP PREVIEW
+                </span>
+              </div>
+
+              <div className="creation-tabs" role="group" aria-label="Choose what to create">
+                {generationKinds.map(({ id, label, description, Icon }) => (
+                  <button
+                    aria-pressed={kind === id}
+                    className={`creation-tab${kind === id ? ' selected' : ''}`}
+                    key={id}
+                    onClick={() => chooseKind(id)}
+                    type="button"
+                  >
+                    <span className="tab-icon">
+                      <Icon aria-hidden="true" size={19} />
+                    </span>
+
+                    <span className="tab-copy">
+                      <strong>{label}</strong>
+                      <small>{description}</small>
+                    </span>
+
+                    {kind === id && (
+                      <span className="tab-check">
+                        <CheckCircle2 size={16} />
+                      </span>
+                    )}
+                  </button>
+                ))}
+
+                <button
+                  aria-expanded={showPremium}
+                  className="creation-tab"
+                  onClick={() => setShowPremium((open) => !open)}
+                  type="button"
+                >
+                  <span className="tab-icon">
+                    <Video aria-hidden="true" size={19} />
+                  </span>
+
+                  <span className="tab-copy">
+                    <strong>Video ★</strong>
+                    <small>Premium · Coming soon</small>
+                  </span>
+                </button>
+              </div>
+
+              {showPremium && (
+                <p className="form-success" role="status">
+                  Coming soon! Video generation is a premium feature.
+                </p>
+              )}
+
+              <form className="composer-form" onSubmit={handleGenerate}>
+                <label className="field prompt-field" htmlFor="creation-prompt">
+                  <span className="prompt-label-row">
+                    <span>{promptLabels[kind]}</span>
+                    <span className="optional-label">Be as specific as you like</span>
+                  </span>
+
+                  <textarea
+                    id="creation-prompt"
+                    onChange={(event) => setPrompt(event.target.value)}
+                    placeholder={promptPlaceholders[kind]}
+                    required
+                    rows={6}
+                    value={prompt}
+                  />
+                </label>
+
+                {kind === 'speech' && (
+                  <>
+                    <label className="field language-field" htmlFor="creation-language">
+                      <span>Voice language</span>
+                      <select
+                        id="creation-language"
+                        onChange={(event) => setLanguage(event.target.value)}
+                        value={language}
+                      >
+                        <option value="en-NG">Nigerian English · experimental</option>
+                        <option value="pcm">Nigerian Pidgin · not supported by baseline</option>
+                        <option value="yo">Yorùbá · not yet supported</option>
+                        <option value="ig">Igbo · not yet supported</option>
+                        <option value="ha">Hausa · not yet supported</option>
+                        <option value="en">English</option>
+                      </select>
+                    </label>
+
+                    <label className="field language-field" htmlFor="creation-voice">
+                      <span>Voice</span>
+                      <select
+                        id="creation-voice"
+                        onChange={(event) => setVoice(event.target.value)}
+                        value={voice}
+                      >
+                        <option value="en-NG-EzinneNeural">Female — Ezinne</option>
+                        <option value="en-NG-AbeoNeural">Male — Abeo</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+
+                <div className="composer-actions">
+                  <span className="quality-note">
+                    <Sparkles aria-hidden="true" size={15} />
+                    Model capabilities vary by language.
+                  </span>
+
+                  <button
+                    className="button button-primary generate-button"
+                    disabled={busy}
+                    type="submit"
+                  >
+                    {busy ? (
+                      <span className="button-spinner" aria-hidden="true" />
+                    ) : (
+                      <Wand2 aria-hidden="true" size={17} />
+                    )}
+
+                    <span>{busy ? 'Creating…' : 'Generate'}</span>
+
+                    {!busy && <ArrowRight aria-hidden="true" size={16} />}
+                  </button>
+                </div>
+              </form>
+
+              {error && (
+                <p className="form-error workspace-error" role="alert">
+                  {error}
+                </p>
+              )}
+
+              {result && (
+                <section className="result-panel" aria-live="polite">
+                  <div className="result-heading">
+                    <span className="result-icon">
+                      <CheckCircle2 aria-hidden="true" size={17} />
+                    </span>
+
+                    <div>
+                      <strong>Your creation is ready</strong>
+
+                      <small>
+                        {result.status === 'demo'
+                            ? 'Sample output'
+                            : result.media_url
+                              ? (resultImage ? 'Generated image' : 'Generated audio')
+                              : 'AI-generated draft'}
+                      </small>
+                    </div>
+                  </div>
+
+                  {result.text && <FormattedText text={result.text} />}
+
+                  {result.message && <p className="result-text">{result.message}</p>}
+
+                  {result.media_url &&
+                    (resultImage ? (
+                      <img
+                        alt="Generated result"
+                        className="generated-image"
+                        src={mediaUrl(result.media_url)}
+                      />
+                    ) : (
+                      <audio
+                        className="generated-audio"
+                        controls
+                        src={mediaUrl(result.media_url)}
+                      />
+                    ))}
+                </section>
+              )}
+            </section>
+
+            <aside className="right-rail">
+              <section className="idea-card">
+                <div className="idea-decoration" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+
+                <span className="idea-icon">
+                  <Sparkles aria-hidden="true" size={18} />
+                </span>
+
+                <span className="eyebrow eyebrow-on-dark">A NOTE FOR CREATORS</span>
+                <h2>Your voice is the starting point.</h2>
+
+                <p>
+                  Use AI as a creative partner. Review every result, then make it unmistakably yours.
+                </p>
+
+                <span className="idea-footer">
+                  CREATE WITH INTENTION <ArrowRight aria-hidden="true" size={15} />
+                </span>
+              </section>
+
+              <section className="card recent-card" id="recent" aria-labelledby="recent-title">
+                <div className="recent-heading">
+                  <div>
+                    <span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
+                    <h2 id="recent-title">Recent creations</h2>
+                  </div>
+
+                  <span className="recent-count">{history.length}</span>
+                </div>
+
+                {history.length === 0 ? (
+                  <div className="empty-history">
+                    <span className="empty-history-icon">
+                      <History aria-hidden="true" size={20} />
+                    </span>
+
+                    <strong>Your ideas will live here</strong>
+                    <p>Your latest creations will appear here when you start generating.</p>
+
+                    <a href="#studio">
+                      Start creating <ArrowRight aria-hidden="true" size={14} />
+                    </a>
+                  </div>
+                ) : (
+                  <ul className="history-list">
+                    {history.slice(0, 5).map((item) => (
+                      <li className="history-item" key={item.id}>
+                        <span className="history-kind-icon">
+                          {item.kind === 'speech' ? (
+                            <Mic aria-hidden="true" size={17} />
+                          ) : item.kind === 'image' ? (
+                            <Image aria-hidden="true" size={17} />
+                          ) : (
+                            <Sparkles aria-hidden="true" size={17} />
+                          )}
+                        </span>
+
+                        <span className="history-copy">
+                          <strong>{item.prompt}</strong>
+                          <small>
+                            {item.kind} <span>·</span> {formatDate(item.created_at)}
+                          </small>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </aside>
+          </div>
+
+          <footer className="studio-footer">
+            <span>AfriVoiceAI</span>
+            <span>Early MVP · Review AI outputs before publishing.</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(readStoredUser);
+
+  function handleSignOut() {
+    localStorage.removeItem('av_token');
+    localStorage.removeItem('av_user');
+    setUser(null);
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={setUser} />;
+  }
+
+  return <Studio onSignOut={handleSignOut} user={user} />;
 }
 </file>
 

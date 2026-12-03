@@ -1,15 +1,14 @@
-
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  Clock3,
   History,
   Image,
   LayoutDashboard,
   LogOut,
   Mic,
   Sparkles,
+  Video,
   Wand2,
 } from 'lucide-react';
 import { api, getToken } from './api';
@@ -681,6 +680,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [voice, setVoice] = useState('en-NG-EzinneNeural');
 
   const [result, setResult] = useState<GenerationOutput | null>(null);
+  const [showPremium, setShowPremium] = useState(false);
   const [history, setHistory] = useState<Generation[]>([]);
   const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
   const [error, setError] = useState('');
@@ -731,15 +731,6 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     setResult(null);
 
     try {
-      // Image generation remains unavailable in this MVP.
-      if (kind === 'image') {
-        setResult({
-          status: 'coming_soon',
-          message: 'Image generation is still in progress. Please check back later.',
-        });
-        return;
-      }
-
       // Send the selected voice only for speech generation.
       const response = await api<{ output: GenerationOutput }>('/generations', {
         method: 'POST',
@@ -797,10 +788,9 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const resultImage =
     result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
 
-  const resultComingSoon = result?.status === 'coming_soon';
-
   function chooseKind(nextKind: CreationKind) {
     setKind(nextKind);
+    setShowPremium(false);
     setResult(null);
     setError('');
   }
@@ -1067,7 +1057,29 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     )}
                   </button>
                 ))}
+
+                <button
+                  aria-expanded={showPremium}
+                  className="creation-tab"
+                  onClick={() => setShowPremium((open) => !open)}
+                  type="button"
+                >
+                  <span className="tab-icon">
+                    <Video aria-hidden="true" size={19} />
+                  </span>
+
+                  <span className="tab-copy">
+                    <strong>Video ★</strong>
+                    <small>Premium · Coming soon</small>
+                  </span>
+                </button>
               </div>
+
+              {showPremium && (
+                <p className="form-success" role="status">
+                  Coming soon! Video generation is a premium feature.
+                </p>
+              )}
 
               <form className="composer-form" onSubmit={handleGenerate}>
                 <label className="field prompt-field" htmlFor="creation-prompt">
@@ -1151,26 +1163,18 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               {result && (
                 <section className="result-panel" aria-live="polite">
                   <div className="result-heading">
-                    <span className={`result-icon${resultComingSoon ? ' result-icon-pending' : ''}`}>
-                      {resultComingSoon ? (
-                        <Clock3 aria-hidden="true" size={17} />
-                      ) : (
-                        <CheckCircle2 aria-hidden="true" size={17} />
-                      )}
+                    <span className="result-icon">
+                      <CheckCircle2 aria-hidden="true" size={17} />
                     </span>
 
                     <div>
-                      <strong>
-                        {resultComingSoon ? 'Coming soon' : 'Your creation is ready'}
-                      </strong>
+                      <strong>Your creation is ready</strong>
 
                       <small>
-                        {resultComingSoon
-                          ? 'Feature in progress'
-                          : result.status === 'demo'
+                        {result.status === 'demo'
                             ? 'Sample output'
                             : result.media_url
-                              ? 'Generated audio'
+                              ? (resultImage ? 'Generated image' : 'Generated audio')
                               : 'AI-generated draft'}
                       </small>
                     </div>

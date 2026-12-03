@@ -56,7 +56,12 @@ class Settings(BaseSettings):
     groq_asr_model: str = "whisper-large-v3-turbo"
 
     # Image generation
-    image_provider: str = "demo"
+    image_provider: str = "pollinations"
+
+    # Cloudflare Workers AI - Image fallback
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
 
     # Usage limits
     monthly_generation_limit: int = 30

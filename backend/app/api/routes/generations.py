@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -45,6 +44,17 @@ def charge(uid):
 
 @router.post('')
 async def create(data: GenerationIn, user=Depends(current_user)):
+    # Premium gate — video is not yet available and must NOT consume
+    # a monthly generation credit. Raised before charge().
+    if data.kind == 'video':
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                'Video generation is a premium feature launching after '
+                'the MVP. Join the waitlist in the studio to be notified.'
+            ),
+        )
+
     used = charge(user['id'])
 
     if data.kind == 'text':
@@ -57,8 +67,8 @@ async def create(data: GenerationIn, user=Depends(current_user)):
             data.voice,
         )
 
-    else:
-        out = await image_generate(data.prompt)
+    else:  # image
+        out = await image_generate(data.prompt, data.region_hint)
 
     doc = {
         'user_id': user['id'],
@@ -66,6 +76,7 @@ async def create(data: GenerationIn, user=Depends(current_user)):
         'prompt': data.prompt,
         'language': data.language,
         'voice': data.voice if data.kind == 'speech' else None,
+        'region_hint': data.region_hint if data.kind == 'image' else None,
         'output': out,
         'created_at': datetime.now(timezone.utc),
     }
