@@ -3,7 +3,11 @@ services:
     name: afrivoice-api
     runtime: python
     rootDir: backend
-    buildCommand: pip install -r requirements.txt
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      if [ "$TTS_PROVIDER" = "kokoro" ] || [ "$ASR_PROVIDER" = "whisper" ]; then
+      pip install -r requirements-audio.txt;
+      fi
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: ENVIRONMENT
