@@ -2,13 +2,13 @@ import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'r
 import {
   ArrowRight,
   CheckCircle2,
-  Clock3,
   History,
   Image,
   LayoutDashboard,
   LogOut,
   Mic,
   Sparkles,
+  Video,
   Wand2,
 } from 'lucide-react';
 import { api, getToken } from './api';
@@ -109,11 +109,7 @@ function FormattedText({ text }: { text: string }) {
         const heading = lines.length === 1 ? /^(#{1,6})\s+(.+)$/.exec(lines[0]) : null;
 
         if (heading) {
-          return (
-            <h3 key={index}>
-              {renderInlineText(heading[2])}
-            </h3>
-          );
+          return <h3 key={index}>{renderInlineText(heading[2])}</h3>;
         }
 
         if (lines.every((line) => /^>\s?/.test(line))) {
@@ -125,6 +121,7 @@ function FormattedText({ text }: { text: string }) {
         }
 
         const listItemPattern = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/;
+
         if (lines.every((line) => listItemPattern.test(line))) {
           const ordered = /^\s*\d+[.)]\s+/.test(lines[0]);
           const items = lines.map((line) => line.replace(listItemPattern, ''));
@@ -160,6 +157,7 @@ function readStoredUser(): User | null {
     if (!stored) return null;
 
     const value: unknown = JSON.parse(stored);
+
     if (
       typeof value === 'object' &&
       value !== null &&
@@ -215,6 +213,7 @@ function mediaUrl(path: string): string {
   const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1')
     .replace(/\/+$/, '')
     .replace(/\/api\/v1$/, '');
+
   return `${apiBase}${path}`;
 }
 
@@ -237,7 +236,9 @@ function AuthScreen({
 }: {
   onAuthenticated: (user: User) => void;
 }) {
-  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset_token') || '');
+  const [resetToken] = useState(
+    () => new URLSearchParams(window.location.search).get('reset_token') || '',
+  );
   const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : 'register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -257,10 +258,23 @@ function AuthScreen({
   }, [resetToken]);
 
   async function beginRecoveryWithQuestion() {
-    const response = await api<{ question: string }>('/auth/recovery-question', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
+    const response = await api<{ question: string | null; available: boolean }>(
+      '/auth/recovery-question',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      },
+    );
+
+    if (!response.available || !response.question) {
+      setSuccess(
+        'If an account exists for this email with a recovery question, continue below. Otherwise, request an email reset link.',
+      );
+      setRecoveryPrompt('');
+      setMode('forgot');
+      return;
+    }
+
     setRecoveryPrompt(response.question);
     setMode('question');
   }
@@ -275,6 +289,7 @@ function AuthScreen({
         method: 'POST',
         body: JSON.stringify({ email }),
       });
+
       setSuccess('If an account exists for this email, a password reset link will be sent.');
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -300,10 +315,12 @@ function AuthScreen({
           setError('Passwords do not match.');
           return;
         }
+
         await api('/auth/reset-password-question', {
           method: 'POST',
           body: JSON.stringify({ email, answer: recoveryAnswer, password }),
         });
+
         setMode('login');
         setPassword('');
         setConfirmPassword('');
@@ -317,10 +334,12 @@ function AuthScreen({
           setError('Passwords do not match.');
           return;
         }
+
         await api('/auth/reset-password', {
           method: 'POST',
           body: JSON.stringify({ token: resetToken, password }),
         });
+
         setMode('login');
         setPassword('');
         setConfirmPassword('');
@@ -337,6 +356,7 @@ function AuthScreen({
             recovery_answer: recoveryAnswer,
           }
         : { email, password };
+
       const response = await api<AuthResponse>(`/auth/${mode}`, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -357,6 +377,7 @@ function AuthScreen({
   const isRequestingReset = mode === 'forgot';
   const isRecoveringWithQuestion = mode === 'question';
   const isResettingPassword = mode === 'reset';
+
   const showsPassword =
     isRegistering || isLoggingIn || isRecoveringWithQuestion || isResettingPassword;
 
@@ -364,6 +385,7 @@ function AuthScreen({
     <main className="auth-page">
       <section className="auth-story" aria-label="About AfriVoiceAI">
         <BrandMark />
+
         <div className="auth-story-copy">
           <span className="eyebrow eyebrow-on-dark">A CREATIVE SPACE FOR AFRICAN VOICES</span>
           <h1>
@@ -371,10 +393,9 @@ function AuthScreen({
             <br />
             <span>made for more.</span>
           </h1>
-          <p>
-            Find your words, shape your story, and bring your next idea to life.
-          </p>
+          <p>Find your words, shape your story, and bring your next idea to life.</p>
         </div>
+
         <div className="story-art" aria-hidden="true">
           <div className="story-orbit story-orbit-one" />
           <div className="story-orbit story-orbit-two" />
@@ -385,6 +406,7 @@ function AuthScreen({
             <ArrowRight size={16} />
           </div>
         </div>
+
         <p className="auth-story-footer">CREATE WITH CULTURE. SHARE WITH CONFIDENCE.</p>
       </section>
 
@@ -392,10 +414,16 @@ function AuthScreen({
         <div className="auth-mobile-brand">
           <BrandMark compact />
         </div>
+
         <div className="auth-form-wrap">
           <span className="eyebrow">
-            {isRegistering ? 'YOUR STUDIO STARTS HERE' : isLoggingIn ? 'WELCOME BACK' : 'ACCOUNT RECOVERY'}
+            {isRegistering
+              ? 'YOUR STUDIO STARTS HERE'
+              : isLoggingIn
+                ? 'WELCOME BACK'
+                : 'ACCOUNT RECOVERY'}
           </span>
+
           <h2>
             {isRegistering
               ? 'Create your account'
@@ -407,6 +435,7 @@ function AuthScreen({
                     ? 'Answer your recovery question'
                     : 'Choose a new password'}
           </h2>
+
           <p className="auth-intro">
             {isRegistering
               ? 'A little space for all the ideas you’re ready to make real.'
@@ -433,6 +462,7 @@ function AuthScreen({
                 />
               </label>
             )}
+
             {!isResettingPassword && (
               <label className="field" htmlFor="email">
                 <span>Email address</span>
@@ -448,6 +478,7 @@ function AuthScreen({
                 />
               </label>
             )}
+
             {isRegistering && (
               <>
                 <label className="field" htmlFor="recovery-question">
@@ -463,6 +494,7 @@ function AuthScreen({
                     value={recoveryQuestion}
                   />
                 </label>
+
                 <label className="field" htmlFor="recovery-answer">
                   <span>Your private answer</span>
                   <input
@@ -482,6 +514,7 @@ function AuthScreen({
                 </label>
               </>
             )}
+
             {isRecoveringWithQuestion && (
               <>
                 <p className="recovery-question-prompt">{recoveryPrompt}</p>
@@ -500,6 +533,7 @@ function AuthScreen({
                 </label>
               </>
             )}
+
             {showsPassword && (
               <label className="field" htmlFor="password">
                 <span>{isResettingPassword ? 'New password' : 'Password'}</span>
@@ -515,6 +549,7 @@ function AuthScreen({
                 />
               </label>
             )}
+
             {isResettingPassword && (
               <label className="field" htmlFor="confirm-password">
                 <span>Confirm new password</span>
@@ -530,6 +565,7 @@ function AuthScreen({
                 />
               </label>
             )}
+
             {isRecoveringWithQuestion && (
               <label className="field" htmlFor="confirm-password">
                 <span>Confirm new password</span>
@@ -545,6 +581,7 @@ function AuthScreen({
                 />
               </label>
             )}
+
             {isRequestingReset && (
               <button
                 className="text-button forgot-password"
@@ -555,6 +592,7 @@ function AuthScreen({
                 Send me an email reset link instead
               </button>
             )}
+
             {isLoggingIn && (
               <button
                 className="text-button forgot-password"
@@ -569,16 +607,8 @@ function AuthScreen({
               </button>
             )}
 
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            {success && (
-              <p className="form-success" role="status">
-                {success}
-              </p>
-            )}
+            {error && <p className="form-error" role="alert">{error}</p>}
+            {success && <p className="form-success" role="status">{success}</p>}
 
             <button className="button button-primary auth-submit" disabled={busy} type="submit">
               <span>
@@ -592,7 +622,7 @@ function AuthScreen({
                         ? 'Continue with recovery question'
                         : isRecoveringWithQuestion
                           ? 'Reset password'
-                        : 'Update password'}
+                          : 'Update password'}
               </span>
               {!busy && <ArrowRight size={17} />}
             </button>
@@ -628,6 +658,7 @@ function AuthScreen({
               </button>
             )}
           </p>
+
           <p className="auth-note">
             <Sparkles aria-hidden="true" size={14} />
             An early preview for ideas in progress.
@@ -644,7 +675,12 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     'Create a friendly welcome message for a Nigerian small business.',
   );
   const [language, setLanguage] = useState('en-NG');
+
+  // Nigerian English voice selection. Female Ezinne is the default.
+  const [voice, setVoice] = useState('en-NG-EzinneNeural');
+
   const [result, setResult] = useState<GenerationOutput | null>(null);
+  const [showPremium, setShowPremium] = useState(false);
   const [history, setHistory] = useState<Generation[]>([]);
   const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
   const [error, setError] = useState('');
@@ -663,6 +699,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       api<Generation[]>('/generations'),
       api<Usage>('/generations/usage'),
     ]);
+
     setHistory(recentGenerations);
     setUsage(monthlyUsage);
   }
@@ -671,6 +708,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     if (!getToken()) return;
 
     let active = true;
+
     Promise.all([api<Generation[]>('/generations'), api<Usage>('/generations/usage')])
       .then(([recentGenerations, monthlyUsage]) => {
         if (!active) return;
@@ -693,19 +731,17 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     setResult(null);
 
     try {
-      if (kind !== 'text') {
-        const feature = kind === 'speech' ? 'Voice' : 'Image';
-        setResult({
-          status: 'coming_soon',
-          message: `${feature} generation is still in progress. Please check back later.`,
-        });
-        return;
-      }
-
+      // Send the selected voice only for speech generation.
       const response = await api<{ output: GenerationOutput }>('/generations', {
         method: 'POST',
-        body: JSON.stringify({ kind, prompt, language }),
+        body: JSON.stringify({
+          kind,
+          prompt,
+          language,
+          ...(kind === 'speech' ? { voice } : {}),
+        }),
       });
+
       setResult(response.output);
       await refreshWorkspace();
     } catch (requestError) {
@@ -730,6 +766,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           answer: recoveryAnswer,
         }),
       });
+
       setHasRecoveryQuestion(true);
       setShowRecoverySetup(false);
       setRecoveryQuestion('');
@@ -747,12 +784,13 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const remainingAttempts = Math.max(usage.limit - usage.used, 0);
   const usagePercent =
     usage.limit > 0 ? Math.min((usage.used / usage.limit) * 100, 100) : 0;
+
   const resultImage =
     result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
-  const resultComingSoon = result?.status === 'coming_soon';
 
   function chooseKind(nextKind: CreationKind) {
     setKind(nextKind);
+    setShowPremium(false);
     setResult(null);
     setError('');
   }
@@ -763,6 +801,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         <BrandMark />
         <div className="sidebar-divider" />
         <span className="sidebar-label">YOUR WORKSPACE</span>
+
         <nav className="sidebar-nav" aria-label="Workspace navigation">
           <a className="sidebar-link active" href="#studio">
             <LayoutDashboard aria-hidden="true" size={18} />
@@ -822,18 +861,22 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           <div className="mobile-brand">
             <BrandMark compact />
           </div>
+
           <nav className="mobile-nav" aria-label="Workspace navigation">
             <a href="#studio">Studio</a>
             <a href="#recent">Recent</a>
           </nav>
+
           <div className="topbar-status">
             <span className="status-dot" />
             <span>Early access</span>
           </div>
+
           <div className="topbar-profile">
             <span className="avatar avatar-small">{initials(user.display_name)}</span>
             <span>{firstName}</span>
           </div>
+
           <button
             aria-label="Sign out"
             className="icon-button mobile-signout"
@@ -857,6 +900,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               <small>Your allowance resets monthly.</small>
             </span>
           </div>
+
           <section className="welcome-section">
             <div className="welcome-copy">
               <span className="eyebrow">YOUR CREATIVE WORKSPACE</span>
@@ -865,6 +909,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               </h1>
               <p>What would you like to bring to life today?</p>
             </div>
+
             <div className="welcome-seal" aria-hidden="true">
               <span>MADE</span>
               <Sparkles size={19} />
@@ -883,6 +928,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     answer others cannot easily guess.
                   </p>
                 </div>
+
                 {!showRecoverySetup && (
                   <button
                     className="button button-secondary"
@@ -896,6 +942,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                   </button>
                 )}
               </div>
+
               {showRecoverySetup && (
                 <form className="recovery-setup-form" onSubmit={handleRecoverySetup}>
                   <label className="field" htmlFor="account-recovery-question">
@@ -911,6 +958,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                       value={recoveryQuestion}
                     />
                   </label>
+
                   <label className="field" htmlFor="account-recovery-answer">
                     <span>Your private answer</span>
                     <input
@@ -925,6 +973,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                       value={recoveryAnswer}
                     />
                   </label>
+
                   <label className="field" htmlFor="account-current-password">
                     <span>Current password</span>
                     <input
@@ -936,9 +985,11 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                       value={currentPassword}
                     />
                   </label>
+
                   {recoveryError && (
                     <p className="form-error" role="alert">{recoveryError}</p>
                   )}
+
                   <div className="recovery-setup-actions">
                     <button
                       className="button button-secondary"
@@ -947,6 +998,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     >
                       Cancel
                     </button>
+
                     <button
                       className="button button-primary"
                       disabled={savingRecovery}
@@ -959,8 +1011,11 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               )}
             </section>
           )}
+
           {recoverySuccess && (
-            <p className="form-success recovery-success" role="status">{recoverySuccess}</p>
+            <p className="form-success recovery-success" role="status">
+              {recoverySuccess}
+            </p>
           )}
 
           <div className="studio-grid">
@@ -970,6 +1025,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                   <span className="eyebrow">CREATE SOMETHING NEW</span>
                   <h2 id="composer-title">Start with an idea</h2>
                 </div>
+
                 <span className="preview-badge">
                   <span className="status-dot" />
                   MVP PREVIEW
@@ -988,14 +1044,42 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     <span className="tab-icon">
                       <Icon aria-hidden="true" size={19} />
                     </span>
+
                     <span className="tab-copy">
                       <strong>{label}</strong>
                       <small>{description}</small>
                     </span>
-                    {kind === id && <span className="tab-check"><CheckCircle2 size={16} /></span>}
+
+                    {kind === id && (
+                      <span className="tab-check">
+                        <CheckCircle2 size={16} />
+                      </span>
+                    )}
                   </button>
                 ))}
+
+                <button
+                  aria-expanded={showPremium}
+                  className="creation-tab"
+                  onClick={() => setShowPremium((open) => !open)}
+                  type="button"
+                >
+                  <span className="tab-icon">
+                    <Video aria-hidden="true" size={19} />
+                  </span>
+
+                  <span className="tab-copy">
+                    <strong>Video ★</strong>
+                    <small>Premium · Coming soon</small>
+                  </span>
+                </button>
               </div>
+
+              {showPremium && (
+                <p className="form-success" role="status">
+                  Coming soon! Video generation is a premium feature.
+                </p>
+              )}
 
               <form className="composer-form" onSubmit={handleGenerate}>
                 <label className="field prompt-field" htmlFor="creation-prompt">
@@ -1003,6 +1087,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     <span>{promptLabels[kind]}</span>
                     <span className="optional-label">Be as specific as you like</span>
                   </span>
+
                   <textarea
                     id="creation-prompt"
                     onChange={(event) => setPrompt(event.target.value)}
@@ -1014,21 +1099,35 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                 </label>
 
                 {kind === 'speech' && (
-                  <label className="field language-field" htmlFor="creation-language">
-                    <span>Voice language</span>
-                    <select
-                      id="creation-language"
-                      onChange={(event) => setLanguage(event.target.value)}
-                      value={language}
-                    >
-                      <option value="en-NG">Nigerian English · experimental</option>
-                      <option value="pcm">Nigerian Pidgin · not supported by baseline</option>
-                      <option value="yo">Yorùbá · not yet supported</option>
-                      <option value="ig">Igbo · not yet supported</option>
-                      <option value="ha">Hausa · not yet supported</option>
-                      <option value="en">English</option>
-                    </select>
-                  </label>
+                  <>
+                    <label className="field language-field" htmlFor="creation-language">
+                      <span>Voice language</span>
+                      <select
+                        id="creation-language"
+                        onChange={(event) => setLanguage(event.target.value)}
+                        value={language}
+                      >
+                        <option value="en-NG">Nigerian English · experimental</option>
+                        <option value="pcm">Nigerian Pidgin · not supported by baseline</option>
+                        <option value="yo">Yorùbá · not yet supported</option>
+                        <option value="ig">Igbo · not yet supported</option>
+                        <option value="ha">Hausa · not yet supported</option>
+                        <option value="en">English</option>
+                      </select>
+                    </label>
+
+                    <label className="field language-field" htmlFor="creation-voice">
+                      <span>Voice</span>
+                      <select
+                        id="creation-voice"
+                        onChange={(event) => setVoice(event.target.value)}
+                        value={voice}
+                      >
+                        <option value="en-NG-EzinneNeural">Female — Ezinne</option>
+                        <option value="en-NG-AbeoNeural">Male — Abeo</option>
+                      </select>
+                    </label>
+                  </>
                 )}
 
                 <div className="composer-actions">
@@ -1036,13 +1135,20 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     <Sparkles aria-hidden="true" size={15} />
                     Model capabilities vary by language.
                   </span>
-                  <button className="button button-primary generate-button" disabled={busy} type="submit">
+
+                  <button
+                    className="button button-primary generate-button"
+                    disabled={busy}
+                    type="submit"
+                  >
                     {busy ? (
                       <span className="button-spinner" aria-hidden="true" />
                     ) : (
                       <Wand2 aria-hidden="true" size={17} />
                     )}
+
                     <span>{busy ? 'Creating…' : 'Generate'}</span>
+
                     {!busy && <ArrowRight aria-hidden="true" size={16} />}
                   </button>
                 </div>
@@ -1057,26 +1163,27 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
               {result && (
                 <section className="result-panel" aria-live="polite">
                   <div className="result-heading">
-                    <span className={`result-icon${resultComingSoon ? ' result-icon-pending' : ''}`}>
-                      {resultComingSoon ? (
-                        <Clock3 aria-hidden="true" size={17} />
-                      ) : (
-                        <CheckCircle2 aria-hidden="true" size={17} />
-                      )}
+                    <span className="result-icon">
+                      <CheckCircle2 aria-hidden="true" size={17} />
                     </span>
+
                     <div>
-                      <strong>{resultComingSoon ? 'Coming soon' : 'Your creation is ready'}</strong>
+                      <strong>Your creation is ready</strong>
+
                       <small>
-                        {resultComingSoon
-                          ? 'Feature in progress'
-                          : result.status === 'demo'
+                        {result.status === 'demo'
                             ? 'Sample output'
-                            : 'AI-generated draft'}
+                            : result.media_url
+                              ? (resultImage ? 'Generated image' : 'Generated audio')
+                              : 'AI-generated draft'}
                       </small>
                     </div>
                   </div>
+
                   {result.text && <FormattedText text={result.text} />}
+
                   {result.message && <p className="result-text">{result.message}</p>}
+
                   {result.media_url &&
                     (resultImage ? (
                       <img
@@ -1085,7 +1192,11 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                         src={mediaUrl(result.media_url)}
                       />
                     ) : (
-                      <audio className="generated-audio" controls src={mediaUrl(result.media_url)} />
+                      <audio
+                        className="generated-audio"
+                        controls
+                        src={mediaUrl(result.media_url)}
+                      />
                     ))}
                 </section>
               )}
@@ -1098,14 +1209,18 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                   <span />
                   <span />
                 </div>
+
                 <span className="idea-icon">
                   <Sparkles aria-hidden="true" size={18} />
                 </span>
+
                 <span className="eyebrow eyebrow-on-dark">A NOTE FOR CREATORS</span>
                 <h2>Your voice is the starting point.</h2>
+
                 <p>
                   Use AI as a creative partner. Review every result, then make it unmistakably yours.
                 </p>
+
                 <span className="idea-footer">
                   CREATE WITH INTENTION <ArrowRight aria-hidden="true" size={15} />
                 </span>
@@ -1117,6 +1232,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     <span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
                     <h2 id="recent-title">Recent creations</h2>
                   </div>
+
                   <span className="recent-count">{history.length}</span>
                 </div>
 
@@ -1125,8 +1241,10 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     <span className="empty-history-icon">
                       <History aria-hidden="true" size={20} />
                     </span>
+
                     <strong>Your ideas will live here</strong>
                     <p>Your latest creations will appear here when you start generating.</p>
+
                     <a href="#studio">
                       Start creating <ArrowRight aria-hidden="true" size={14} />
                     </a>
@@ -1144,6 +1262,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                             <Sparkles aria-hidden="true" size={17} />
                           )}
                         </span>
+
                         <span className="history-copy">
                           <strong>{item.prompt}</strong>
                           <small>
