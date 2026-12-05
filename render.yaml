@@ -3,7 +3,11 @@ services:
     name: afrivoice-api
     runtime: python
     rootDir: backend
-    buildCommand: pip install -r requirements.txt
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      if [ "$TTS_PROVIDER" = "kokoro" ] || [ "$ASR_PROVIDER" = "whisper" ]; then
+      pip install -r requirements-audio.txt;
+      fi
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: ENVIRONMENT
@@ -17,7 +21,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: FRONTEND_URL
-        value: https://afrivoice-ai-9mzt.onrender.com
+        value: https://afri-voice-ai.vercel.app
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
@@ -36,5 +40,9 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.5-flash-lite
+      - key: TTS_PROVIDER
+        value: edge
+      - key: EDGE_TTS_VOICE
+        value: en-NG-EzinneNeural
       - key: MONTHLY_GENERATION_LIMIT
         value: "30"

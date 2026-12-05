@@ -6,7 +6,9 @@ import ssl
 from datetime import datetime,timedelta,timezone
 from email.message import EmailMessage
 from urllib.parse import urlencode
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Request
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 from app.db.mongo import db
@@ -23,6 +25,7 @@ from app.models.schemas import (
 from app.core.security import hash_password,verify_password,create_access_token
 from app.core.config import settings
 router=APIRouter(prefix='/auth',tags=['authentication'])
+limiter=Limiter(key_func=get_remote_address,default_limits=[])
 logger=logging.getLogger(__name__)
 RECOVERY_ATTEMPT_LIMIT=5
 RECOVERY_LOCK_MINUTES=15
@@ -58,15 +61,17 @@ def send_password_reset_email(email:str,token:str):
 @router.post('/register')
 def register(data:RegisterIn):
     question,answer=validate_recovery_fields(data.recovery_question,data.recovery_answer)
-    doc={'email':data.email.lower(),'display_name':data.display_name.strip(),'password_hash':hash_password(data.password),'recovery_question':question,'recovery_answer_hash':hash_password(answer),'tier':'free','usage_month':datetime.now(timezone.utc).strftime('%Y-%m'),'usage_count':0,'consent':{'platform_use':False,'evaluation':False,'model_training':False},'created_at':datetime.now(timezone.utc)}
+    doc={'email':data.email.lower(),'display_name':data.display_name.strip(),'password_hash':hash_password(data.password),'recovery_question':question,'recovery_answer_hash':hash_password(answer),'tier':'free','usage_month':datetime.now(timezone.utc).strftime('%Y-%m'),'usage_count':0,'token_version':0,'consent':{'platform_use':False,'evaluation':False,'model_training':False},'created_at':datetime.now(timezone.utc)}
     try: res=db.users.insert_one(doc)
     except DuplicateKeyError: raise HTTPException(409,'An account with this email already exists')
-    uid=str(res.inserted_id); return {'access_token':create_access_token(uid),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
+    uid=str(res.inserted_id); return {'access_token':create_access_token(uid,0),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
+
+@limiter.limit("10/minute")
 @router.post('/login')
-def login(data:LoginIn):
+def login(request:Request,data:LoginIn):
     u=db.users.find_one({'email':data.email.lower()})
     if not u or not verify_password(data.password,u['password_hash']): raise HTTPException(401,'Incorrect email or password')
-    uid=str(u['_id']); return {'access_token':create_access_token(uid),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
+    uid=str(u['_id']); return {'access_token':create_access_token(uid,u.get('token_version',0)),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
 
 @router.put('/recovery-question')
 def set_recovery_question(data:RecoveryQuestionSetupIn,user=Depends(current_user)):
@@ -87,18 +92,22 @@ def set_recovery_question(data:RecoveryQuestionSetupIn,user=Depends(current_user
     )
     return {'has_recovery_question':True}
 
+@limiter.limit("10/minute")
 @router.post('/recovery-question')
-def get_recovery_question(data:RecoveryQuestionLookupIn):
+def get_recovery_question(request:Request,data:RecoveryQuestionLookupIn):
     account=db.users.find_one(
         {'email':data.email.lower()},
         {'recovery_question':1,'recovery_answer_hash':1},
     )
-    if not account or not account.get('recovery_question') or not account.get('recovery_answer_hash'):
-        raise HTTPException(404,'No recovery question is set for this account. Use email reset instead.')
-    return {'question':account['recovery_question']}
+    if account and account.get('recovery_question') and account.get('recovery_answer_hash'):
+        return {'question':account['recovery_question'],'available':True}
+    # Generic response: never reveal whether the email is registered,
+    # whether a recovery question exists, or whether the account exists at all.
+    return {'question':None,'available':False}
 
+@limiter.limit("5/minute")
 @router.post('/reset-password-question')
-def reset_password_with_question(data:RecoveryQuestionResetIn):
+def reset_password_with_question(request:Request,data:RecoveryQuestionResetIn):
     account=db.users.find_one({'email':data.email.lower()})
     if not account or not account.get('recovery_answer_hash'):
         raise HTTPException(400,'Recovery details are invalid.')
@@ -144,6 +153,7 @@ def reset_password_with_question(data:RecoveryQuestionResetIn):
             ],
         },
         {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
          '$unset':{
              'password_reset_token_hash':'',
              'password_reset_expires_at':'',
@@ -155,8 +165,9 @@ def reset_password_with_question(data:RecoveryQuestionResetIn):
         raise HTTPException(400,'Recovery details are invalid.')
     return {'message':'Password reset successfully. You can now sign in.'}
 
+@limiter.limit("5/minute")
 @router.post('/forgot-password')
-def forgot_password(data:PasswordResetRequestIn):
+def forgot_password(request:Request,data:PasswordResetRequestIn):
     if not settings.smtp_host or not settings.smtp_from_email:
         raise HTTPException(503,'Password reset email is not configured. Set SMTP_HOST and SMTP_FROM_EMAIL.')
     if bool(settings.smtp_username)!=bool(settings.smtp_password):
@@ -196,6 +207,7 @@ def reset_password(data:PasswordResetIn):
             'password_reset_expires_at':{'$gt':now},
         },
         {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
          '$unset':{'password_reset_token_hash':'','password_reset_expires_at':''}},
     )
     if result.matched_count == 0:

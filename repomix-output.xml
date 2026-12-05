@@ -1,0 +1,6552 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+backend/
+  app/
+    api/
+      routes/
+        __init__.py
+        auth.py
+        feedback.py
+        generations.py
+      __init__.py
+      deps.py
+    core/
+      __init__.py
+      config.py
+      security.py
+      serialization.py
+    db/
+      __init__.py
+      mongo.py
+    models/
+      __init__.py
+      schemas.py
+    services/
+      __init__.py
+      ai.py
+    __init__.py
+    main.py
+  tests/
+    test_ai_gateway.py
+    test_ai_gemini.py
+    test_auth_password_reset.py
+    test_auth_rate_limit.py
+    test_generation_serialization.py
+  Dockerfile
+  requirements-audio.txt
+  requirements-image.txt
+  requirements.txt
+docs/
+  PRD.md
+  PRODUCT_NOTES.md
+frontend/
+  src/
+    api.ts
+    App.tsx
+    main.tsx
+    styles.css
+    vite-env.d.ts
+  .gitignore
+  .vercelignore
+  Dockerfile
+  index.html
+  index.ts
+  package.json
+  tsconfig.json
+  vercel.json
+.env.example
+.gitignore
+.python-version
+.vercelignore
+docker-compose.yml
+README.md
+render.yaml
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="backend/app/api/routes/__init__.py">
+
+</file>
+
+<file path="backend/app/api/routes/feedback.py">
+from datetime import datetime,timezone
+from bson import ObjectId
+from fastapi import APIRouter,Depends
+from app.api.deps import current_user
+from app.db.mongo import db
+from app.models.schemas import FeedbackIn,ConsentIn
+router=APIRouter(tags=['feedback and consent'])
+@router.post('/feedback')
+def feedback(data:FeedbackIn,user=Depends(current_user)):
+    r=db.feedback.insert_one({**data.model_dump(),'user_id':user['id'],'created_at':datetime.now(timezone.utc)}); return {'id':str(r.inserted_id),'message':'Thanks for your feedback'}
+@router.put('/consent')
+def consent(data:ConsentIn,user=Depends(current_user)):
+    db.users.update_one({'_id':ObjectId(user['id'])},{'$set':{'consent':{**data.model_dump(),'updated_at':datetime.now(timezone.utc)}}}); return {'consent':data.model_dump()}
+</file>
+
+<file path="backend/app/api/__init__.py">
+
+</file>
+
+<file path="backend/app/core/__init__.py">
+
+</file>
+
+<file path="backend/app/core/serialization.py">
+from typing import Any
+
+from bson import ObjectId
+from fastapi.encoders import jsonable_encoder
+
+
+def serialize_mongo_document(document: dict[str, Any]) -> dict[str, Any]:
+    serialized = dict(document)
+    serialized["id"] = str(serialized.pop("_id"))
+    return jsonable_encoder(serialized, custom_encoder={ObjectId: str})
+</file>
+
+<file path="backend/app/db/__init__.py">
+
+</file>
+
+<file path="backend/app/db/mongo.py">
+from pymongo import MongoClient, ASCENDING
+from app.core.config import settings
+
+
+def _build_client() -> MongoClient:
+    """
+    Build a MongoDB client.
+    Atlas connections use TLS by default through this configuration.
+    """
+    url = settings.mongodb_url.strip()
+
+    if url.startswith("mongodb+srv://") or "mongodb.net" in url:
+        return MongoClient(
+            url,
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=20000,
+            socketTimeoutMS=20000,
+            tls=True,
+            tlsAllowInvalidCertificates=False,
+            retryWrites=True,
+        )
+
+    # Local MongoDB (Docker Compose or localhost) — no TLS
+    return MongoClient(
+        url,
+        serverSelectionTimeoutMS=5000,
+        connectTimeoutMS=20000,
+        socketTimeoutMS=20000,
+    )
+
+
+client = _build_client()
+db = client[settings.mongodb_database]
+
+
+def ensure_indexes():
+    db.users.create_index([("email", ASCENDING)], unique=True)
+    db.generations.create_index([("user_id", ASCENDING), ("created_at", -1)])
+    db.feedback.create_index([("user_id", ASCENDING), ("created_at", -1)])
+
+
+def ping():
+    client.admin.command("ping")
+</file>
+
+<file path="backend/app/models/__init__.py">
+
+</file>
+
+<file path="backend/app/services/__init__.py">
+
+</file>
+
+<file path="backend/app/__init__.py">
+
+</file>
+
+<file path="backend/tests/test_ai_gateway.py">
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+from app.services import ai
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, payload: dict):
+        self.status_code = status_code
+        self.is_error = status_code >= 400
+        self.payload = payload
+
+    def json(self):
+        return self.payload
+
+
+class FakeAsyncClient:
+    def __init__(self, response: FakeResponse):
+        self.response = response
+        self.request = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def post(self, url: str, **kwargs):
+        self.request = {"url": url, **kwargs}
+        return self.response
+
+
+class GatewayTextGenerationTests(unittest.TestCase):
+    def test_gateway_returns_model_text_and_model_id(self):
+        client = FakeAsyncClient(
+            FakeResponse(
+                200,
+                {"choices": [{"message": {"content": "A helpful draft"}}]},
+            )
+        )
+
+        with (
+            patch.object(ai.settings, "ai_gateway_api_key", "test-key"),
+            patch.object(ai.settings, "ai_gateway_model", "provider/example-model"),
+            patch.object(ai.httpx, "AsyncClient", return_value=client),
+        ):
+            result = asyncio.run(ai.gateway_text_generate("Write a welcome message"))
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["text"], "A helpful draft")
+        self.assertEqual(result["model"], "provider/example-model")
+        self.assertEqual(
+            client.request["headers"]["Authorization"],
+            "Bearer test-key",
+        )
+
+    def test_gateway_requires_credentials_before_request(self):
+        with (
+            patch.object(ai.settings, "ai_gateway_api_key", ""),
+            patch.object(ai.settings, "ai_gateway_model", ""),
+            patch.object(ai.httpx, "AsyncClient") as async_client,
+        ):
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(ai.gateway_text_generate("Write a welcome message"))
+
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn("AI_GATEWAY_API_KEY", error.exception.detail)
+        async_client.assert_not_called()
+
+    def test_gateway_rate_limit_is_actionable(self):
+        client = FakeAsyncClient(FakeResponse(429, {}))
+
+        with (
+            patch.object(ai.settings, "ai_gateway_api_key", "test-key"),
+            patch.object(ai.settings, "ai_gateway_model", "provider/example-model"),
+            patch.object(ai.httpx, "AsyncClient", return_value=client),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(ai.gateway_text_generate("Write a welcome message"))
+
+        self.assertEqual(error.exception.status_code, 429)
+        self.assertIn("rate limited", error.exception.detail)
+
+
+if __name__ == "__main__":
+    unittest.main()
+</file>
+
+<file path="backend/tests/test_ai_gemini.py">
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+from app.services import ai
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, payload: dict):
+        self.status_code = status_code
+        self.is_error = status_code >= 400
+        self.payload = payload
+
+    def json(self):
+        return self.payload
+
+
+class FakeAsyncClient:
+    def __init__(self, response: FakeResponse):
+        self.response = response
+        self.request = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def post(self, url: str, **kwargs):
+        self.request = {"url": url, **kwargs}
+        return self.response
+
+
+class GeminiTextGenerationTests(unittest.TestCase):
+    def test_gemini_returns_text_and_sends_key_in_header(self):
+        client = FakeAsyncClient(
+            FakeResponse(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": "A helpful "},
+                                    {"text": "draft"},
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        )
+
+        with (
+            patch.object(ai.settings, "google_generative_ai_api_key", "test-key"),
+            patch.object(ai.settings, "gemini_model", "gemini-3.5-flash-lite"),
+            patch.object(ai.httpx, "AsyncClient", return_value=client),
+        ):
+            result = asyncio.run(ai.gemini_text_generate("Write a welcome message"))
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["text"], "A helpful draft")
+        self.assertEqual(result["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(
+            client.request["url"],
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-3.5-flash-lite:generateContent",
+        )
+        self.assertEqual(client.request["headers"]["x-goog-api-key"], "test-key")
+        self.assertEqual(
+            client.request["json"]["contents"][0]["parts"][0]["text"],
+            "Write a welcome message",
+        )
+
+    def test_gemini_requires_credentials_before_request(self):
+        with (
+            patch.object(ai.settings, "google_generative_ai_api_key", ""),
+            patch.object(ai.settings, "gemini_model", "gemini-3.5-flash-lite"),
+            patch.object(ai.httpx, "AsyncClient") as async_client,
+        ):
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(ai.gemini_text_generate("Write a welcome message"))
+
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn("GOOGLE_GENERATIVE_AI_API_KEY", error.exception.detail)
+        async_client.assert_not_called()
+
+    def test_gemini_free_tier_limit_is_actionable(self):
+        client = FakeAsyncClient(FakeResponse(429, {}))
+
+        with (
+            patch.object(ai.settings, "google_generative_ai_api_key", "test-key"),
+            patch.object(ai.settings, "gemini_model", "gemini-3.5-flash-lite"),
+            patch.object(ai.httpx, "AsyncClient", return_value=client),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(ai.gemini_text_generate("Write a welcome message"))
+
+        self.assertEqual(error.exception.status_code, 429)
+        self.assertIn("free-tier quota", error.exception.detail)
+
+
+if __name__ == "__main__":
+    unittest.main()
+</file>
+
+<file path="backend/tests/test_auth_rate_limit.py">
+import unittest
+
+from slowapi.errors import RateLimitExceeded
+from starlette.requests import Request
+
+
+class RateLimitTests(unittest.TestCase):
+    def test_rate_limit_exception_returns_json_429(self):
+        from app import main as main_module
+        from slowapi.wrappers import Limit
+
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/login",
+                "headers": [],
+                "query_string": b"",
+            }
+        )
+        limit = Limit(
+            limit="10/minute",
+            key_func=lambda: "test",
+            scope=None,
+            per_method=False,
+            methods=None,
+            error_message=None,
+            exempt_when=None,
+            cost=1,
+            override_defaults=False,
+        )
+        exc = RateLimitExceeded(limit)
+        response = main_module.rate_limit_handler(request, exc)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn(b"Too many requests", response.body)
+
+
+if __name__ == "__main__":
+    unittest.main()
+</file>
+
+<file path="backend/Dockerfile">
+FROM python:3.11-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app ./app
+RUN mkdir -p /app/uploads
+EXPOSE 8000
+CMD ["sh","-c","uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+</file>
+
+<file path="backend/requirements-audio.txt">
+-r requirements.txt
+openai-whisper
+kokoro
+soundfile
+</file>
+
+<file path="backend/requirements-image.txt">
+-r requirements.txt
+torch
+torchvision
+diffusers
+transformers
+accelerate
+safetensors
+</file>
+
+<file path="frontend/src/main.tsx">
+import React from 'react';import{createRoot}from'react-dom/client';import App from './App';import './styles.css';createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+</file>
+
+<file path="frontend/src/vite-env.d.ts">
+/// <reference types="vite/client" />
+</file>
+
+<file path="frontend/.vercelignore">
+.env*
+*.tsbuildinfo
+node_modules
+dist
+</file>
+
+<file path="frontend/Dockerfile">
+FROM node:20-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm install
+COPY . .
+EXPOSE 5173
+CMD ["npm","run","dev"]
+</file>
+
+<file path="frontend/index.ts">
+import { google } from '@ai-sdk/google';
+import { generateText } from 'ai';
+
+if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
+  throw new Error(
+    'Add GOOGLE_GENERATIVE_AI_API_KEY to frontend/.env.local before running this example.',
+  );
+}
+
+const { text } = await generateText({
+  model: google('gemini-3.5-flash-lite'),
+  prompt: 'Invent a new holiday and describe its traditions.',
+});
+
+console.log(text);
+</file>
+
+<file path="frontend/tsconfig.json">
+{"compilerOptions":{"target":"ES2022","lib":["ES2022","DOM","DOM.Iterable"],"module":"ESNext","skipLibCheck":true,"moduleResolution":"Bundler","allowImportingTsExtensions":true,"resolveJsonModule":true,"isolatedModules":true,"noEmit":true,"jsx":"react-jsx","strict":true},"include":["src"]}
+</file>
+
+<file path="frontend/vercel.json">
+{"rewrites":[{"source":"/(.*)","destination":"/index.html"}]}
+</file>
+
+<file path=".python-version">
+3.11.14
+</file>
+
+<file path=".vercelignore">
+.env
+.env.*
+frontend/.env
+frontend/.env.*
+backend/.env
+backend/.env.*
+backend/.venv
+backend/.venv/**
+frontend/node_modules
+frontend/dist
+frontend/*.tsbuildinfo
+</file>
+
+<file path="docker-compose.yml">
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo_data:/data/db]
+    ports: ["27017:27017"]
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-ai"]
+    volumes: [ollama_data:/root/.ollama]
+    ports: ["11434:11434"]
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      MONGODB_URL: mongodb://mongo:27017
+      OLLAMA_BASE_URL: http://ollama:11434
+    depends_on: [mongo]
+    ports: ["8000:8000"]
+    volumes: [api_uploads:/app/uploads]
+  frontend:
+    build: ./frontend
+    environment: [VITE_API_URL=http://localhost:8000/api/v1]
+    depends_on: [api]
+    ports: ["5173:5173"]
+volumes:
+  mongo_data:
+  ollama_data:
+  api_uploads:
+</file>
+
+<file path="backend/app/core/security.py">
+from datetime import datetime,timedelta,timezone
+import jwt
+from pwdlib import PasswordHash
+from app.core.config import settings
+_hasher=PasswordHash.recommended()
+def hash_password(p:str)->str: return _hasher.hash(p)
+def verify_password(p:str,h:str)->bool: return _hasher.verify(p,h)
+def create_access_token(subject:str,token_version:int=0)->str:
+    exp=datetime.now(timezone.utc)+timedelta(minutes=settings.access_token_expire_minutes)
+    return jwt.encode({"sub":subject,"tv":token_version,"exp":exp},settings.jwt_secret,algorithm=settings.jwt_algorithm)
+def decode_access_token(token:str):
+    try:
+        payload=jwt.decode(token,settings.jwt_secret,algorithms=[settings.jwt_algorithm])
+        return payload.get('sub'),payload.get('tv',0)
+    except jwt.PyJWTError: return None,None
+</file>
+
+<file path="backend/app/main.py">
+from pathlib import Path
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from app.core.config import settings
+from app.db.mongo import ensure_indexes,ping
+from app.api.routes import auth,generations,feedback
+Path('uploads').mkdir(exist_ok=True)
+limiter=Limiter(key_func=get_remote_address,default_limits=[])
+app=FastAPI(title=settings.app_name,version='0.1.0')
+app.state.limiter=limiter
+def rate_limit_handler(request:Request,exc:RateLimitExceeded):
+    return JSONResponse(status_code=429,content={'detail':'Too many requests. Please slow down.'})
+app.add_exception_handler(RateLimitExceeded,rate_limit_handler)
+app.add_middleware(CORSMiddleware,allow_origins=settings.cors_origins_list,allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
+app.mount('/media',StaticFiles(directory='uploads'),name='media')
+app.include_router(auth.router,prefix=settings.api_prefix); app.include_router(generations.router,prefix=settings.api_prefix); app.include_router(feedback.router,prefix=settings.api_prefix)
+@app.on_event('startup')
+def startup(): ensure_indexes()
+@app.get('/health')
+def health():
+    try: ping(); return {'status':'ok','database':'connected'}
+    except Exception: return {'status':'degraded','database':'unavailable'}
+@app.get('/')
+def root(): return {'name':settings.app_name,'docs':'/docs'}
+</file>
+
+<file path="backend/tests/test_generation_serialization.py">
+import asyncio
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from bson import ObjectId
+
+from app.api.routes import generations
+from app.core.serialization import serialize_mongo_document
+from app.models.schemas import GenerationIn
+
+
+class GenerationSerializationTests(unittest.TestCase):
+    def test_serializes_root_and_nested_object_ids(self):
+        generation_id = ObjectId()
+        nested_id = ObjectId()
+
+        result = serialize_mongo_document(
+            {
+                "_id": generation_id,
+                "metadata": {"source_id": nested_id},
+            }
+        )
+
+        self.assertEqual(result["id"], str(generation_id))
+        self.assertEqual(result["metadata"]["source_id"], str(nested_id))
+        self.assertNotIn("_id", result)
+
+    def test_create_returns_json_safe_document_after_insert(self):
+        generation_id = ObjectId()
+
+        class FakeCollection:
+            def insert_one(self, document):
+                document["_id"] = generation_id
+                return SimpleNamespace(inserted_id=generation_id)
+
+        with (
+            patch.object(generations, "db", SimpleNamespace(generations=FakeCollection())),
+            patch.object(generations, "charge", return_value=1),
+            patch.object(
+                generations,
+                "text_generate",
+                new=AsyncMock(
+                    return_value={
+                        "status": "completed",
+                        "text": "A generated draft",
+                        "model": "test-model",
+                    }
+                ),
+            ),
+        ):
+            result = asyncio.run(
+                generations.create(
+                    GenerationIn(kind="text", prompt="Write a welcome message"),
+                    {"id": str(ObjectId())},
+                )
+            )
+
+        self.assertEqual(result["id"], str(generation_id))
+        self.assertNotIn("_id", result)
+        json.dumps(result)
+
+
+if __name__ == "__main__":
+    unittest.main()
+</file>
+
+<file path="backend/requirements.txt">
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+pymongo==4.11.3
+pydantic==2.10.6
+pydantic-settings==2.8.1
+email-validator==2.2.0
+PyJWT==2.10.1
+pwdlib[argon2]==0.2.1
+python-multipart==0.0.20
+httpx==0.28.1
+slowapi==0.1.9
+edge-tts
+</file>
+
+<file path="frontend/src/api.ts">
+const DEFAULT_DEV_API_BASE = 'http://localhost:8000/api/v1';
+const configuredApiBase = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const API_BASE = configuredApiBase || (import.meta.env.DEV ? DEFAULT_DEV_API_BASE : '');
+
+export function getToken(): string | null {
+  return localStorage.getItem('av_token');
+}
+
+function getErrorDetail(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null || !('detail' in payload)) {
+    return undefined;
+  }
+
+  return typeof payload.detail === 'string' ? payload.detail : undefined;
+}
+
+export async function api<T = unknown>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  if (!API_BASE) {
+    throw new Error('API is not configured for this deployment. Set VITE_API_URL and redeploy.');
+  }
+
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const token = getToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const endpointPath = path.startsWith('/') ? path : `/${path}`;
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_BASE}${endpointPath}`, { ...options, headers });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Could not reach the API at ${API_BASE}. Check the API service and its CORS_ORIGINS setting.`,
+      );
+    }
+
+    throw error;
+  }
+
+  const responseText = await response.text();
+  let payload: unknown;
+
+  if (responseText.trim()) {
+    try {
+      payload = JSON.parse(responseText);
+    } catch {
+      if (!response.ok) {
+        throw new Error(`API request failed (${response.status}) with a non-JSON response.`);
+      }
+
+      throw new Error('The API returned an invalid JSON response.');
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(getErrorDetail(payload) || `API request failed (${response.status}).`);
+  }
+
+  if (payload === undefined) {
+    throw new Error('The API returned an empty response.');
+  }
+
+  return payload as T;
+}
+</file>
+
+<file path="frontend/.gitignore">
+.vercel
+.env*
+!.env.example
+</file>
+
+<file path="frontend/index.html">
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#104c34" />
+    <meta
+      name="description"
+      content="An AI-powered creative workspace built with African creators in mind."
+    />
+    <title>AfriVoiceAI — Creator Studio</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+</file>
+
+<file path="frontend/package.json">
+{
+  "name": "afrivoice-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "gemini:example": "node --env-file=.env.local index.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^4.0.126",
+    "@vitejs/plugin-react": "latest",
+    "ai": "^7.0.181",
+    "lucide-react": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "typescript": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/react": "latest",
+    "@types/react-dom": "latest"
+  }
+}
+</file>
+
+<file path="backend/app/api/deps.py">
+from fastapi import Depends,HTTPException
+from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
+from bson import ObjectId
+from app.core.security import decode_access_token
+from app.db.mongo import db
+bearer=HTTPBearer(auto_error=False)
+def current_user(credentials:HTTPAuthorizationCredentials=Depends(bearer)):
+    if not credentials: raise HTTPException(401,'Authentication required')
+    uid,tv=decode_access_token(credentials.credentials)
+    if not uid or not ObjectId.is_valid(uid): raise HTTPException(401,'Invalid or expired token')
+    u=db.users.find_one(
+        {'_id':ObjectId(uid)},
+        {'password_hash':0,'recovery_answer_hash':0},
+    )
+    if not u: raise HTTPException(401,'Account not found')
+    if tv != u.get('token_version',0):
+        raise HTTPException(401,'Session expired. Please sign in again.')
+    u['id']=str(u.pop('_id')); return u
+</file>
+
+<file path="docs/PRD.md">
+# AfriVoiceAI Product Requirements Document
+
+**Version:** 1.0  
+**Status:** MVP baseline and proposed product requirements  
+**Date:** 25 November 2026  
+**Product:** AfriVoiceAI  
+**Owner:** AfriVoiceAI
+
+## 1. Product summary
+
+AfriVoiceAI is a browser-based creative workspace intended to help African creators draft and explore digital content using text, voice and image tools. The product should make AI creation approachable while being honest about model limitations, language quality, data use and costs.
+
+The current application is an MVP, not a production-ready generative platform. It has a React/Vite client, FastAPI service, MongoDB persistence and modular model adapters. Demo mode is the default. The hosted text adapter can call Vercel AI Gateway when the service is explicitly configured; speech, transcription and image features remain demo or optional local adapters.
+
+## 2. Problem and opportunity
+
+Creators may face limited access to affordable creative tools, interfaces optimized for other markets, and weak support for local languages and voice styles. A single workspace can reduce tool switching and create a path to evaluate culturally and linguistically appropriate AI workflows.
+
+The opportunity is not to claim that a model already understands every African language or dialect. It is to build a useful creative product, measure real-world quality with local communities, and improve coverage with consented data and transparent evaluation.
+
+## 3. Vision and product principles
+
+**Vision:** Make practical AI-assisted creation accessible to African creators, without requiring local model downloads or overstating language capability.
+
+Principles:
+
+1. **Creator-first:** Start with simple, understandable creation flows.
+2. **Language honesty:** Label experimental and unsupported languages clearly.
+3. **Privacy by design:** Keep provider keys server-side; collect only necessary data.
+4. **Consent before contribution:** Never treat use of the product as consent to train models.
+5. **Cost transparency:** Make model choice, usage limits and paid provider dependencies explicit.
+6. **Low-resource friendly:** Prefer hosted inference for users with limited storage, memory or GPU access.
+7. **Human review:** Treat generated content as a draft that may require factual, cultural and linguistic review.
+
+## 4. Target users
+
+### Primary personas
+
+- **Independent creator:** Produces social, marketing or educational content and wants a fast drafting assistant.
+- **Small-business owner:** Needs accessible promotional copy and creative assets without a specialist team.
+- **Community educator or storyteller:** Wants to explore content in local languages, with explicit awareness that model quality is still being evaluated.
+
+### Secondary personas
+
+- **Language evaluator:** Reviews model outputs and records structured quality feedback.
+- **Product administrator:** Monitors usage, model health, cost, abuse and user requests.
+
+Personas are hypotheses to validate through interviews and usability sessions, not verified market research.
+
+## 5. Goals and non-goals
+
+### MVP goals
+
+- Provide a reliable sign-up/sign-in flow and authenticated creator workspace.
+- Let an account request text, speech or image generation and view recent activity.
+- Offer a transcription entry point for audio uploads.
+- Enforce a simple monthly generation allowance.
+- Make the current model mode and language limitations understandable.
+- Keep cloud deployment independent of local model weights.
+- Capture user feedback and consent preferences without implying that incomplete workflows are production-ready.
+
+### Non-goals for the current MVP
+
+- Train or fine-tune foundation models.
+- Claim production-quality support for every African language or dialect.
+- Provide video generation, payment processing, team collaboration or enterprise administration.
+- Store community voice contributions for training.
+- Guarantee factual accuracy or publish model output automatically.
+- Offer a public service-level agreement or a measured availability guarantee.
+
+## 6. Current implementation baseline
+
+| Capability | Current state |
+| --- | --- |
+| Web client | React, TypeScript and Vite; registration, sign-in, text/speech/image selectors, generation form, history and usage display |
+| API | FastAPI routes for health, authentication, generations, usage, transcription, feedback and consent preferences |
+| Database | MongoDB user, generation and feedback records |
+| Authentication | Argon2 password hashing and JWT bearer tokens; frontend token stored in `localStorage` |
+| Text model | Demo by default; local Ollama adapter; optional AI Gateway Chat Completions adapter |
+| Speech | Demo by default; optional Kokoro adapter, restricted by code to English locale tags |
+| Transcription | Demo by default; optional Whisper adapter |
+| Images | Demo by default; optional FLUX.1-schnell adapter requiring CUDA |
+| Usage | Default monthly limit of 30; counter is an MVP quota, not billing or robust rate limiting |
+| Media | Local `uploads` directory; not durable production storage |
+| Deployment | Vercel frontend and Render API; MongoDB Atlas |
+| Access control | Vercel Deployment Protection currently requires authorized team access |
+
+Current deployment verification on 25 November 2026: Render health reports the database connected; the production Vercel origin passes the API CORS preflight. The production app's login form reached the API and received the expected invalid-credentials response during a non-destructive check.
+
+## 7. User journeys
+
+### 7.1 Create an account and begin
+
+1. Visitor opens the application.
+2. Visitor enters name, email and password.
+3. API validates input, creates a user with password hash and default consent preferences, and returns a JWT.
+4. Client stores session information and loads history and usage.
+5. User sees the creator studio and the plan's generation allowance.
+
+**Acceptance:** Invalid inputs receive visible validation/API feedback; a valid new account can authenticate; password values are never stored in plaintext.
+
+### 7.2 Generate a text draft
+
+1. User enters a prompt and chooses Text.
+2. Client submits an authenticated request to `/api/v1/generations`.
+3. API checks the monthly allowance and routes to the configured demo, local or hosted text mode.
+4. API persists the result and returns output, model status and usage.
+5. Client displays the result and refreshes history/usage.
+
+**Acceptance:** Missing model configuration produces a clear error instead of a misleading success; provider credentials never reach the browser; provider errors are actionable without returning secrets.
+
+### 7.3 Create speech, an image or a transcription
+
+The interface offers these paths, but each must clearly distinguish demo behavior from a real model result. Unsupported language/model combinations must be rejected with a clear explanation.
+
+### 7.4 Recover from a connection failure
+
+1. Client detects missing API configuration or a browser network failure.
+2. Client shows a specific message naming the likely API/CORS configuration check, not just “Failed to fetch.”
+3. User can retry after the backend is healthy.
+
+## 8. Functional requirements
+
+Priorities: **P0** launch blocker, **P1** core, **P2** future.
+
+| ID | Priority | Requirement | Current state / acceptance |
+| --- | --- | --- | --- |
+| FR-01 | P0 | Registration and sign-in | Implemented; verify duplicate email, invalid credentials and expired/invalid token handling |
+| FR-02 | P0 | Authenticated API calls | Implemented with bearer JWT; future public release needs a reviewed session-storage strategy |
+| FR-03 | P0 | API connectivity errors | Client distinguishes missing `VITE_API_URL`, network/CORS failures, non-JSON responses and HTTP error details |
+| FR-04 | P1 | Text generation | Demo/local modes exist; Gateway mode requires server-side key and a current model ID |
+| FR-05 | P1 | Generation history | Returns latest 50 user-owned records |
+| FR-06 | P1 | Usage display and allowance | Displays count and configured limit; define whether failed attempts consume allowance before launch |
+| FR-07 | P1 | Speech generation | Demo exists; real provider must declare language coverage and licensing |
+| FR-08 | P1 | Image generation | Demo exists; production path must use an external GPU/model API or suitable hosted worker |
+| FR-09 | P1 | Audio transcription | Upload validation and demo/local path exist; add format/duration validation and secure temporary storage |
+| FR-10 | P1 | Feedback | Rating/comment endpoint exists; add moderation, retention and admin workflow before collecting at scale |
+| FR-11 | P0 | Consent preferences | Preference fields and update endpoint exist; add user-facing notice, versioning, withdrawal and audit workflow |
+| FR-12 | P0 | Media persistence | Current local disk is not durable; migrate to private object storage with authorized access before production use |
+| FR-13 | P1 | Language quality | Add a native-speaker-reviewed benchmark and only label languages supported after acceptance thresholds pass |
+| FR-14 | P1 | Model cost controls | Existing quota is basic; add provider spend budgets, rate limiting, request limits and abuse monitoring |
+| FR-15 | P2 | Account deletion and export | Not implemented; provide user-accessible lifecycle controls before public launch |
+
+## 9. Brand and design requirements
+
+### Palette
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| Deep green | `#0B3526` | Authentication background and navigation |
+| Forest green | `#104C34` | Hero surfaces and primary identity |
+| Action green | `#17613F` | Primary buttons and active controls |
+| Gold | `#C39A2E` | Accent, logo mark, focus indicator and highlights |
+| Soft gold | `#FBF4DF` | Result and supporting surfaces |
+| White | `#FFFFFF` | Cards, fields and high-contrast text |
+| Pale canvas | `#F5F8F5` | Page background |
+
+Green carries the primary action and identity; gold is an accent rather than a large body-text color; white provides clean surfaces and contrast. Maintain keyboard focus visibility and sufficient text contrast.
+
+### UI tone
+
+Confident, welcoming and practical. Avoid pan-African clichés, unsupported claims, and imagery that treats the continent as culturally uniform. Use language names with clear “experimental” or “not yet supported” labels.
+
+## 10. AI and model requirements
+
+### Provider architecture
+
+- The API owns model credentials and calls providers server-side.
+- Text supports explicit `demo`, `local`, `gateway` and `gemini` modes.
+- Demo remains the safe default until a real provider is configured.
+- Gateway mode uses OpenAI-compatible Chat Completions at AI Gateway and an exact model ID supplied through `AI_GATEWAY_MODEL`.
+- Gemini mode calls the Google Generative Language API server-side with `GOOGLE_GENERATIVE_AI_API_KEY` and `GEMINI_MODEL`; the configured MVP model is `gemini-3.5-flash-lite`.
+- Google's free tier has quotas and states that submitted content may be used to improve its products; do not send sensitive customer data through that tier.
+- Select Gateway IDs from the live AI Gateway catalog and Gemini IDs from Google's current model catalog; review availability and free-tier eligibility before changing the configured model.
+- The key, model ID, cost and retention policy must be set/reviewed by the service owner before enabling live inference.
+- Never silently fall back from a configured live provider to demo output.
+
+### Language and safety
+
+- Use representative prompts and native-speaker reviewers for each claimed language/dialect.
+- Track output quality, harmful content, bias, hallucination and code-switching.
+- Clearly mark outputs as AI-generated drafts.
+- Do not use user prompts or voice uploads for training without separate, informed, revocable consent.
+- Record provider/model identity and non-sensitive status metadata for support; do not log API keys or raw sensitive prompts.
+
+### Current limitations
+
+The hosted Gateway path covers text only. Speech, image generation and transcription are not yet connected to hosted providers. The optional local adapters are not suitable as a general production strategy on the current free CPU API service.
+
+## 11. Data, privacy and security requirements
+
+### Data currently handled
+
+- User email, display name, password hash, tier, usage count/month, consent booleans and creation date.
+- Generation prompt, type, language, output and creation timestamp.
+- Feedback rating, comment, user identifier, optional generation identifier and timestamp.
+- Temporary/local audio and generated media files.
+
+### Required safeguards
+
+- Keep secrets in Render/Vercel secret settings, never in frontend bundles or Git.
+- Use exact CORS origins; do not use wildcard origins with credentials.
+- Restrict Atlas network access to current backend egress ranges and required developer IPs; never leave `0.0.0.0/0` after a temporary test.
+- Enforce request size, prompt length, upload type and duration limits.
+- Add rate limiting, abuse reporting, secure media storage, retention/deletion controls and auditability.
+- Publish a privacy notice describing what is stored, provider processing, retention and user rights.
+- Review provider terms, model/provider retention and training policy per selected model.
+- Do not collect voice samples for training until a separate consent and withdrawal process exists.
+
+## 12. Non-functional requirements and proposed targets
+
+These are targets for measurement, not claims about the present service.
+
+- **Availability:** Establish a monitored target after choosing a production hosting tier; free-tier cold starts are not an availability guarantee.
+- **API reliability:** At least 99% successful non-model API requests in a rolling 30-day pilot, excluding documented client errors.
+- **Text latency:** Measure p50/p95 by model/provider; set a product target only after a representative baseline.
+- **Accessibility:** Keyboard-operable workflows, visible focus, semantic labels, responsive layout and contrast review.
+- **Scalability:** Reuse one MongoDB client per API process; introduce background jobs for long-running media operations.
+- **Observability:** Track request outcome, latency, model identifier and safe error category; avoid secrets and sensitive prompt logging.
+- **Cost:** Per-user allowance plus provider/team budgets; no uncapped generation route in public production.
+- **Resilience:** Health endpoint, provider timeout handling, safe retry policy and clear degraded-service UI.
+
+## 13. Success metrics
+
+Pilot metrics to instrument and baseline:
+
+- Registration completion and authentication error rates.
+- Percentage of generation requests completed by modality and model.
+- p50/p95 generation latency and provider error categories.
+- Cost per successful text generation and monthly spend per active user.
+- Weekly active creators and repeat generation rate.
+- Feedback rating and qualitative usefulness.
+- Language-evaluation score per dialect and reviewer agreement.
+- Consent choice, withdrawal, deletion and support request completion.
+
+Do not treat high generation volume as a quality or inclusion metric by itself.
+
+## 14. Release plan
+
+### Phase 0 — Stabilize MVP
+
+- Verify API, database connectivity, CORS and deployment configuration.
+- Keep demo mode explicit; surface actionable connection/provider errors.
+- Publish setup guide, current implementation notes and product requirements.
+
+### Phase 1 — Private pilot
+
+- Configure one hosted text model after owner selection and budget approval.
+- Add automated API/client tests, request rate limiting and safe request-size limits.
+- Add a privacy notice, consent UI and consent withdrawal.
+- Move uploads to private object storage and implement deletion/retention.
+- Recruit native-speaker evaluators and publish an internal benchmark.
+
+### Phase 2 — Public beta
+
+- Resolve Vercel access policy intentionally; deployment is currently team-protected.
+- Add moderation, monitoring, admin support workflows and account deletion/export.
+- Enable public access only after security, privacy, cost and language acceptance criteria pass.
+- Add hosted speech/image/transcription providers only after model evaluation and cost review.
+
+### Phase 3 — Scale and improve
+
+- Optimize provider routing based on measured quality, availability, cost and privacy.
+- Improve local-language coverage through consented, governed evaluation and data processes.
+- Consider collaboration, billing and additional modalities after validating core retention.
+
+## 15. Risks and dependencies
+
+| Risk | Mitigation |
+| --- | --- |
+| Current providers may not perform well for targeted languages | Native-speaker evaluation; communicate unsupported/experimental status |
+| Unbounded provider spend | Keep Gateway opt-in, select model explicitly, establish budgets and enforce quotas |
+| Atlas is exposed by broad IP allowlisting | Replace temporary `0.0.0.0/0` with Render egress CIDRs and required developer IPs |
+| Free Render instance sleeps or lacks GPU | Use hosted inference and document cold starts; move long tasks to suitable infrastructure |
+| Local media disappears after redeploy | Use private object storage and signed URLs |
+| Consent fields are mistaken for complete consent management | Add UI, purpose-specific consent, withdrawal and audit trail |
+| Users assume demo output is live AI | Label demo status and distinguish it from completed model output |
+| Browser-side token storage increases XSS impact | Review cookie/session strategy and strengthen CSP before public launch |
+
+## 16. Open product decisions
+
+- Which initial hosted text model best balances cost, language quality, provider availability and data policy?
+- What monthly provider budget and per-user generation allowance are acceptable?
+- Which languages/dialects are first-release commitments, and who will evaluate them?
+- Should the Vercel production site remain team-protected or become public after readiness review?
+- What are the retention, export and deletion periods for prompts, outputs, feedback and audio?
+- Which hosted speech, image and transcription providers satisfy cost, licensing and language requirements?
+
+## 17. MVP acceptance checklist
+
+- [ ] A new user can register and sign in; invalid credentials produce a useful response.
+- [ ] Frontend reaches the configured API from the allowed production origin.
+- [ ] Missing API config, CORS/network errors and API errors have distinct, actionable messages.
+- [ ] Demo behavior is clearly identified; no real inference is implied when demo mode is enabled.
+- [ ] Hosted text mode requires server-side credentials and a selected current model ID.
+- [ ] Free-tier provider data use and quotas are disclosed before production use.
+- [ ] Provider failures never return success-shaped demo output.
+- [ ] The user can see history and monthly usage for their own account.
+- [ ] Model/language claims are supported by an evaluation record.
+- [ ] Atlas access is restricted; secrets are absent from source and browser bundles.
+- [ ] Consent, retention, account deletion and secure media workflows are completed before public launch.
+</file>
+
+<file path=".gitignore">
+.env
+.env.local
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+uploads/
+*.wav
+*.png
+*.tsbuildinfo
+
+.vercel
+.env*
+!.env.example
+</file>
+
+<file path="backend/app/api/routes/generations.py">
+from datetime import datetime, timezone
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+
+from app.api.deps import current_user
+from app.db.mongo import db
+from app.models.schemas import GenerationIn
+from app.services.ai import (
+    text_generate,
+    speech_generate,
+    image_generate,
+    transcribe,
+)
+from app.core.config import settings
+from app.core.serialization import serialize_mongo_document
+
+
+router = APIRouter(prefix='/generations', tags=['generations'])
+
+
+def charge(uid):
+    u = db.users.find_one({'_id': ObjectId(uid)})
+    month = datetime.now(timezone.utc).strftime('%Y-%m')
+
+    count = u.get('usage_count', 0) if u.get('usage_month') == month else 0
+
+    if count >= settings.monthly_generation_limit:
+        raise HTTPException(
+            429,
+            'Monthly free generation limit reached',
+        )
+
+    db.users.update_one(
+        {'_id': ObjectId(uid)},
+        {
+            '$set': {'usage_month': month},
+            '$inc': {'usage_count': 1},
+        },
+    )
+
+    return count + 1
+
+
+@router.post('')
+async def create(data: GenerationIn, user=Depends(current_user)):
+    # Premium gate — video is not yet available and must NOT consume
+    # a monthly generation credit. Raised before charge().
+    if data.kind == 'video':
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                'Video generation is a premium feature launching after '
+                'the MVP. Join the waitlist in the studio to be notified.'
+            ),
+        )
+
+    used = charge(user['id'])
+
+    if data.kind == 'text':
+        out = await text_generate(data.prompt)
+
+    elif data.kind == 'speech':
+        out = await speech_generate(
+            data.prompt,
+            data.language,
+            data.voice,
+        )
+
+    else:  # image
+        out = await image_generate(data.prompt, data.region_hint)
+
+    doc = {
+        'user_id': user['id'],
+        'kind': data.kind,
+        'prompt': data.prompt,
+        'language': data.language,
+        'voice': data.voice if data.kind == 'speech' else None,
+        'region_hint': data.region_hint if data.kind == 'image' else None,
+        'output': out,
+        'created_at': datetime.now(timezone.utc),
+    }
+
+    res = db.generations.insert_one(doc)
+
+    serialized = serialize_mongo_document({
+        **doc,
+        '_id': res.inserted_id,
+    })
+
+    return {
+        **serialized,
+        'usage_count': used,
+    }
+
+
+@router.post('/transcribe')
+async def transcribe_audio(
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+):
+    if not (file.content_type or '').startswith('audio/'):
+        raise HTTPException(415, 'Upload an audio file')
+
+    if file.size and file.size > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, 'File too large')
+
+    used = charge(user['id'])
+    out = await transcribe(file)
+
+    res = db.generations.insert_one({
+        'user_id': user['id'],
+        'kind': 'transcription',
+        'prompt': file.filename,
+        'output': out,
+        'created_at': datetime.now(timezone.utc),
+    })
+
+    return {
+        'id': str(res.inserted_id),
+        'output': out,
+        'usage_count': used,
+    }
+
+
+@router.get('')
+def history(user=Depends(current_user)):
+    rows = list(
+        db.generations.find(
+            {'user_id': user['id']}
+        ).sort('created_at', -1).limit(50)
+    )
+
+    return [
+        serialize_mongo_document(document)
+        for document in rows
+    ]
+
+
+@router.get('/usage')
+def usage(user=Depends(current_user)):
+    d = db.users.find_one({'_id': ObjectId(user['id'])})
+    month = datetime.now(timezone.utc).strftime('%Y-%m')
+
+    return {
+        'used': (
+            d.get('usage_count', 0)
+            if d.get('usage_month') == month
+            else 0
+        ),
+        'limit': settings.monthly_generation_limit,
+        'month': month,
+    }
+</file>
+
+<file path="backend/app/models/schemas.py">
+from pydantic import BaseModel, EmailStr, Field
+from typing import Literal
+
+
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(min_length=2, max_length=60)
+    recovery_question: str = Field(min_length=8, max_length=160)
+    recovery_answer: str = Field(min_length=8, max_length=128)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetIn(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RecoveryQuestionLookupIn(BaseModel):
+    email: EmailStr
+
+
+class RecoveryQuestionResetIn(BaseModel):
+    email: EmailStr
+    answer: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RecoveryQuestionSetupIn(BaseModel):
+    current_password: str
+    question: str = Field(min_length=8, max_length=160)
+    answer: str = Field(min_length=8, max_length=128)
+
+
+class GenerationIn(BaseModel):
+    kind: Literal['text', 'speech', 'image', 'video']
+    prompt: str = Field(min_length=1, max_length=5000)
+    language: Literal['en-NG', 'pcm', 'yo', 'ig', 'ha', 'en'] = 'en-NG'
+    voice: Literal[
+        'en-NG-EzinneNeural',
+        'en-NG-AbeoNeural'
+    ] = 'en-NG-EzinneNeural'
+    region_hint: str | None = Field(default=None, max_length=80)
+
+
+class FeedbackIn(BaseModel):
+    generation_id: str | None = None
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default='', max_length=2000)
+
+
+class ConsentIn(BaseModel):
+    platform_use: bool = False
+    evaluation: bool = False
+    model_training: bool = False
+    consent_version: str = 'v1'
+</file>
+
+<file path="backend/app/services/ai.py">
+import asyncio
+import base64
+import logging
+import uuid
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from fastapi import HTTPException, UploadFile
+
+from app.core.config import settings
+
+
+logger = logging.getLogger(__name__)
+
+UPLOADS = Path("uploads")
+UPLOADS.mkdir(parents=True, exist_ok=True)
+
+AI_GATEWAY_CHAT_COMPLETIONS_URL = (
+    "https://ai-gateway.vercel.sh/v1/chat/completions"
+)
+
+GEMINI_GENERATE_CONTENT_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models"
+)
+
+GROQ_TRANSCRIPTION_URL = (
+    "https://api.groq.com/openai/v1/audio/transcriptions"
+)
+
+POLLINATIONS_IMAGE_URL = (
+    "https://image.pollinations.ai/prompt"
+)
+
+
+# ============================================================
+# SHARED HELPERS
+# ============================================================
+
+def _response_body(response, limit: int = 1500) -> str:
+    """
+    Safely retrieve an HTTP response body for diagnostic logging.
+
+    Some test/mock responses do not implement the .text property.
+    This helper prevents logging from causing another exception.
+    """
+    body = getattr(response, "text", "")
+
+    if not isinstance(body, str):
+        return "<response body unavailable>"
+
+    return body[:limit]
+
+
+def _require_nonempty_text(value: str, message: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(502, message)
+
+    return value.strip()
+
+
+# ============================================================
+# AFRICAN IMAGE PROMPT ENGINEERING
+# ============================================================
+
+AFRICAN_CONTEXT_PREFIX = (
+    "Authentic African setting, real African people, "
+    "natural skin tones, local environment, "
+    "no Western or European styling, "
+)
+
+AFRICAN_CONTEXT_SUFFIX = (
+    ". Avoid: European architecture, Western fashion unless specified, "
+    "stock-photo lighting, generic 'tribal' aesthetics."
+)
+
+
+def build_african_image_prompt(
+    user_prompt: str,
+    region_hint: str | None = None,
+) -> str:
+    parts = [AFRICAN_CONTEXT_PREFIX]
+
+    if region_hint and region_hint.strip():
+        parts.append(f"{region_hint.strip()} cultural context, ")
+
+    parts.append(user_prompt.strip())
+    parts.append(AFRICAN_CONTEXT_SUFFIX)
+
+    return "".join(parts)
+
+
+# ============================================================
+# TEXT GENERATION - AI GATEWAY
+# ============================================================
+
+async def gateway_text_generate(prompt: str):
+
+    if not settings.ai_gateway_api_key or not settings.ai_gateway_model:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted text generation is not configured. Set "
+                "AI_GATEWAY_API_KEY and AI_GATEWAY_MODEL, "
+                "then set AI_MODE=gateway."
+            ),
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                AI_GATEWAY_CHAT_COMPLETIONS_URL,
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.ai_gateway_api_key}"
+                    )
+                },
+                json={
+                    "model": settings.ai_gateway_model,
+                    "messages": [
+                        {"role": "user", "content": prompt}
+                    ],
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("AI Gateway request timed out")
+        raise HTTPException(
+            504,
+            "The hosted model timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach AI Gateway")
+        raise HTTPException(
+            503,
+            "The hosted model service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "AI Gateway returned HTTP %s. Provider response: %s",
+            status_code,
+            _response_body(response),
+        )
+
+        if status_code in (401, 403):
+            detail = (
+                "AI Gateway authentication or model access failed. "
+                "Check the server configuration."
+            )
+        elif status_code == 402:
+            detail = (
+                "AI Gateway credits or the configured spend budget "
+                "are unavailable."
+            )
+        elif status_code == 429:
+            detail = (
+                "The hosted model is rate limited. "
+                "Please try again shortly."
+            )
+        elif status_code >= 500:
+            detail = (
+                "The hosted model provider is temporarily unavailable."
+            )
+        else:
+            detail = (
+                "AI Gateway rejected the request. "
+                "Check the configured model ID."
+            )
+
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            detail,
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        choices = payload.get("choices", [])
+
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("No choices returned.")
+
+        message = choices[0].get("message", {})
+        text = message.get("content", "")
+
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        logger.exception("AI Gateway returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The hosted model returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The hosted model returned no text.",
+    )
+
+    return {
+        "status": "completed",
+        "text": text,
+        "model": settings.ai_gateway_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - GOOGLE GEMINI
+# ============================================================
+
+async def gemini_text_generate(prompt: str):
+
+    if (
+        not settings.google_generative_ai_api_key
+        or not settings.gemini_model
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Hosted Gemini generation is not configured. Set "
+                "GOOGLE_GENERATIVE_AI_API_KEY and GEMINI_MODEL, "
+                "then set AI_MODE=gemini."
+            ),
+        )
+
+    url = (
+        f"{GEMINI_GENERATE_CONTENT_URL}/"
+        f"{quote(settings.gemini_model, safe='')}:generateContent"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "x-goog-api-key": (
+                        settings.google_generative_ai_api_key
+                    )
+                },
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": prompt}
+                            ]
+                        }
+                    ]
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("Gemini request timed out")
+        raise HTTPException(
+            504,
+            "The hosted model timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Gemini")
+        raise HTTPException(
+            503,
+            "The hosted model service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "Gemini returned HTTP %s. Google response: %s",
+            status_code,
+            _response_body(response, 2000),
+        )
+
+        if status_code == 400:
+            raise HTTPException(
+                400,
+                "Gemini rejected the request. Check the prompt, "
+                "model ID and request configuration.",
+            )
+
+        if status_code in (401, 403):
+            raise HTTPException(
+                503,
+                "Gemini authentication or model access failed. "
+                "Check the API key and model permissions.",
+            )
+
+        if status_code == 429:
+            raise HTTPException(
+                429,
+                "Gemini free-tier quota or rate limit was reached. "
+                "Please try again later.",
+            )
+
+        if status_code >= 500:
+            raise HTTPException(
+                503,
+                "The Gemini model service is temporarily unavailable.",
+            )
+
+        raise HTTPException(
+            502,
+            "Gemini rejected the request. Check the backend logs.",
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+    except (ValueError, TypeError):
+        logger.exception("Gemini returned invalid JSON")
+        raise HTTPException(
+            502,
+            "Gemini returned an invalid response.",
+        )
+
+    candidates = payload.get("candidates", [])
+
+    if not isinstance(candidates, list) or not candidates:
+        feedback = payload.get("promptFeedback", {})
+
+        if not isinstance(feedback, dict):
+            feedback = {}
+
+        block_reason = feedback.get("blockReason", "unknown")
+
+        logger.warning(
+            "Gemini returned no candidates. Block reason: %s",
+            block_reason,
+        )
+
+        raise HTTPException(
+            502,
+            "Gemini did not generate a response. "
+            "The prompt may have been blocked by a safety filter.",
+        )
+
+    candidate = candidates[0]
+
+    if not isinstance(candidate, dict):
+        raise HTTPException(
+            502,
+            "Gemini returned an unexpected candidate.",
+        )
+
+    content = candidate.get("content", {})
+
+    if not isinstance(content, dict):
+        content = {}
+
+    parts = content.get("parts", [])
+
+    if not isinstance(parts, list):
+        parts = []
+
+    text = "".join(
+        part["text"]
+        for part in parts
+        if isinstance(part, dict)
+        and isinstance(part.get("text"), str)
+    )
+
+    if not text.strip():
+        finish_reason = candidate.get(
+            "finishReason",
+            "unknown",
+        )
+
+        logger.warning(
+            "Gemini returned no text. Finish reason: %s",
+            finish_reason,
+        )
+
+        raise HTTPException(
+            502,
+            "Gemini returned no text. "
+            "The request may have been blocked or interrupted.",
+        )
+
+    return {
+        "status": "completed",
+        "text": text.strip(),
+        "model": settings.gemini_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - OLLAMA
+# ============================================================
+
+async def ollama_text_generate(prompt: str):
+
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            response = await client.post(
+                settings.ollama_base_url.rstrip("/") + "/api/generate",
+                json={
+                    "model": settings.ollama_model,
+                    "prompt": prompt,
+                    "stream": False,
+                },
+            )
+
+            response.raise_for_status()
+            payload = response.json()
+
+    except httpx.TimeoutException:
+        logger.exception("Ollama request timed out")
+        raise HTTPException(
+            504,
+            "The local model timed out. Please try again.",
+        )
+
+    except httpx.HTTPStatusError as error:
+        logger.warning(
+            "Ollama returned HTTP %s. Response: %s",
+            error.response.status_code,
+            _response_body(error.response),
+        )
+        raise HTTPException(
+            503,
+            "Ollama rejected the request. Check its model and endpoint.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Ollama")
+        raise HTTPException(
+            503,
+            "Ollama is unavailable. Check its service and network address.",
+        )
+
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        text = payload.get("response", "")
+
+    except (ValueError, TypeError):
+        logger.exception("Ollama returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The local model returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The local model returned an empty response.",
+    )
+
+    return {
+        "status": "completed",
+        "text": text,
+        "model": settings.ollama_model,
+    }
+
+
+# ============================================================
+# TEXT GENERATION - MAIN ROUTER
+# ============================================================
+
+async def text_generate(prompt: str):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Prompt cannot be empty.",
+        )
+
+    mode = settings.ai_mode.lower()
+
+    if mode == "demo":
+        return {
+            "status": "demo",
+            "text": (
+                f"[Demo output] {prompt}\n\n"
+                "Configure a hosted model or enable Ollama "
+                "to generate live text."
+            ),
+        }
+
+    if mode == "gateway":
+        return await gateway_text_generate(prompt)
+
+    if mode == "gemini":
+        return await gemini_text_generate(prompt)
+
+    if mode == "ollama":
+        return await ollama_text_generate(prompt)
+
+    raise HTTPException(
+        503,
+        "Unsupported AI_MODE. Use demo, gateway, gemini, or ollama.",
+    )
+
+
+# ============================================================
+# TEXT-TO-SPEECH - EDGE TTS
+# ============================================================
+
+async def edge_tts_generate(
+    prompt: str,
+    language: str,
+    voice: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Speech text cannot be empty.",
+        )
+
+    selected_voice = voice or settings.edge_tts_voice
+
+    # The available Edge TTS voices are English voices.
+    # Do not claim that they provide validated African-language speech.
+    if language in ("yo", "ig", "ha", "pcm"):
+        raise HTTPException(
+            501,
+            f"The configured Edge TTS voice does not currently "
+            f"support validated {language} speech.",
+        )
+
+    try:
+        import edge_tts
+
+    except ImportError:
+        raise HTTPException(
+            503,
+            "Edge TTS is not installed. Install edge-tts.",
+        )
+
+    filename = f"{uuid.uuid4()}.mp3"
+    output_path = UPLOADS / filename
+
+    try:
+        communicate = edge_tts.Communicate(
+            text=prompt,
+            voice=selected_voice,
+        )
+
+        await communicate.save(str(output_path))
+
+    except Exception:
+        logger.exception("Edge TTS generation failed")
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            503,
+            "Speech generation failed. Please try again.",
+        )
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            502,
+            "Edge TTS returned an empty audio file.",
+        )
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": "Microsoft Edge TTS",
+        "provider": "edge",
+        "voice": selected_voice,
+        "format": "mp3",
+    }
+
+
+# ============================================================
+# TEXT-TO-SPEECH - KOKORO
+# ============================================================
+
+async def kokoro_tts_generate(prompt: str, language: str):
+
+    if language not in ("en", "en-NG"):
+        raise HTTPException(
+            501,
+            "Kokoro speech generation is not validated for this language.",
+        )
+
+    try:
+        from kokoro import KPipeline  # pyright: ignore[reportMissingImports]
+        import soundfile as sf  # pyright: ignore[reportMissingImports]
+        import numpy as np  # pyright: ignore[reportMissingImports]
+
+    except ImportError:
+        raise HTTPException(
+            503,
+            "Install requirements-audio.txt to enable Kokoro.",
+        )
+
+    filename = f"{uuid.uuid4()}.wav"
+    output_path = UPLOADS / filename
+
+    try:
+        pipe = KPipeline(lang_code="a")
+
+        chunks = [
+            audio
+            for _, _, audio in pipe(
+                prompt,
+                voice="af_heart",
+                speed=1,
+            )
+        ]
+
+        if not chunks:
+            raise RuntimeError("Kokoro returned no audio.")
+
+        audio_data = np.concatenate(chunks)
+
+        sf.write(
+            str(output_path),
+            audio_data,
+            24000,
+        )
+
+    except Exception:
+        logger.exception("Kokoro speech generation failed")
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            503,
+            "Kokoro speech generation failed.",
+        )
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            502,
+            "Kokoro returned an empty audio file.",
+        )
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": "Kokoro-82M",
+        "provider": "kokoro",
+        "format": "wav",
+    }
+
+
+# ============================================================
+# TEXT-TO-SPEECH - MAIN ROUTER
+# ============================================================
+
+async def speech_generate(
+    prompt: str,
+    language: str,
+    voice: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Speech text cannot be empty.",
+        )
+
+    provider = settings.tts_provider.lower()
+
+    if provider == "edge":
+        return await edge_tts_generate(
+            prompt,
+            language,
+            voice,
+        )
+
+    if provider == "kokoro":
+        return await kokoro_tts_generate(prompt, language)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "message": (
+                "Speech demo mode. Configure TTS_PROVIDER=edge "
+                "or TTS_PROVIDER=kokoro to enable speech."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported TTS_PROVIDER. Use demo, edge, or kokoro.",
+    )
+
+
+# ============================================================
+# IMAGE GENERATION - POLLINATIONS (free, no API key)
+# ============================================================
+
+def _detect_image_format(content: bytes) -> str | None:
+    if not isinstance(content, (bytes, bytearray)) or len(content) < 1024:
+        return None
+
+    data = bytes(content)
+
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "webp"
+
+    return None
+
+
+def _get_retry_delay(response: httpx.Response, default_delay: float = 10.0) -> float:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return default_delay
+
+    retry_after = headers.get("Retry-After")
+    if retry_after:
+        try:
+            parsed = float(str(retry_after).strip())
+            if parsed > 0:
+                return min(parsed, 30.0)
+        except ValueError:
+            pass
+
+    return default_delay
+
+
+async def _pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    encoded = quote(full_prompt, safe="")
+
+    # Removed nologo=true; anonymous tier may reject it.
+    params = "?width=1024&height=1024&model=flux"
+    url = f"{POLLINATIONS_IMAGE_URL}/{encoded}{params}"
+
+    # Pollinations rejects requests without a browser-like User-Agent.
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "image/webp,image/*,*/*;q=0.8",
+    }
+
+    max_attempts = 3
+    default_delay = 10.0
+    last_error_detail = "Image provider failed to return a valid image."
+    last_http_status = 503
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with httpx.AsyncClient(
+                timeout=90.0,
+                follow_redirects=True,
+            ) as client:
+                response = await client.get(url, headers=headers)
+
+        except httpx.TimeoutException:
+            logger.warning(
+                "Pollinations timed out on attempt %d/%d",
+                attempt,
+                max_attempts,
+            )
+            last_http_status = 504
+            last_error_detail = "Image generation timed out. Please try again."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        except httpx.RequestError as exc:
+            logger.warning(
+                "Unable to reach Pollinations on attempt %d/%d: %s",
+                attempt,
+                max_attempts,
+                exc,
+            )
+            last_http_status = 503
+            last_error_detail = "Image service is temporarily unreachable."
+
+            if attempt < max_attempts:
+                await asyncio.sleep(default_delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        content = getattr(response, "content", b"") or b""
+        status_code = getattr(response, "status_code", 502)
+        content_type = ""
+        resp_headers = getattr(response, "headers", None)
+        if resp_headers is not None:
+            content_type = resp_headers.get("content-type", "")
+
+        detected_format = _detect_image_format(content)
+
+        # Pollinations occasionally returns HTTP 503 alongside valid image bytes.
+        if detected_format is not None:
+            if status_code != 200:
+                logger.warning(
+                    "Pollinations returned HTTP %s on attempt %d/%d with valid %s "
+                    "image data (%d bytes); accepting payload.",
+                    status_code,
+                    attempt,
+                    max_attempts,
+                    detected_format,
+                    len(content),
+                )
+
+            filename = f"{uuid.uuid4()}.{detected_format}"
+            output_path = UPLOADS / filename
+
+            try:
+                output_path.write_bytes(content)
+            except OSError:
+                output_path.unlink(missing_ok=True)
+                logger.exception("Failed to write generated image to %s", output_path)
+                raise HTTPException(500, "Failed to save generated image.")
+
+            if not output_path.exists() or output_path.stat().st_size == 0:
+                output_path.unlink(missing_ok=True)
+                raise HTTPException(502, "Image provider returned an empty file.")
+
+            return {
+                "status": "completed",
+                "media_url": f"/media/{filename}",
+                "model": "flux",
+                "provider": "pollinations",
+                "format": detected_format,
+            }
+
+        snippet = _response_body(response, limit=300)
+        logger.warning(
+            "Pollinations attempt %d/%d returned HTTP %s (Content-Type: %s, "
+            "%d bytes, invalid/non-image payload): %s",
+            attempt,
+            max_attempts,
+            status_code,
+            content_type,
+            len(content),
+            snippet,
+        )
+
+        is_transient = status_code in (408, 429, 500, 502, 503, 504)
+        if is_transient:
+            last_http_status = 429 if status_code == 429 else 503
+            last_error_detail = (
+                "The hosted image model is rate limited. Please try again shortly."
+                if status_code == 429
+                else "Image provider temporarily failed or returned invalid image data."
+            )
+
+            if attempt < max_attempts:
+                delay = _get_retry_delay(response, default_delay=default_delay)
+                logger.info(
+                    "Retrying Pollinations in %.1f seconds (attempt %d/%d)...",
+                    delay,
+                    attempt + 1,
+                    max_attempts,
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            raise HTTPException(last_http_status, last_error_detail)
+
+        raise HTTPException(
+            502,
+            "Image provider returned an invalid or unexpected response.",
+        )
+
+    raise HTTPException(last_http_status, last_error_detail)
+
+
+# ============================================================
+# IMAGE GENERATION - CLOUDFLARE WORKERS AI (BACKUP)
+# ============================================================
+
+async def cloudflare_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    account_id = settings.cloudflare_account_id.strip()
+    api_token = settings.cloudflare_api_token.strip()
+    model = settings.cloudflare_image_model.strip()
+
+    if not account_id or not api_token:
+        raise HTTPException(
+            503,
+            "Cloudflare image backup is not configured.",
+        )
+
+    full_prompt = build_african_image_prompt(prompt, region_hint)
+    if len(full_prompt) > 2048:
+        full_prompt = full_prompt[:2048]
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/{quote(model, safe='@/')}"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": "application/json",
+                },
+                json={"prompt": full_prompt},
+            )
+
+    except httpx.TimeoutException:
+        logger.warning("Cloudflare Workers AI timed out")
+        raise HTTPException(
+            504,
+            "Backup image generation timed out. Please try again.",
+        )
+
+    except httpx.RequestError as exc:
+        logger.warning("Unable to reach Cloudflare Workers AI: %s", exc)
+        raise HTTPException(
+            503,
+            "Backup image service is temporarily unreachable.",
+        )
+
+    status_code = getattr(response, "status_code", 502)
+    content = getattr(response, "content", b"") or b""
+    resp_headers = getattr(response, "headers", None)
+    content_type = (
+        resp_headers.get("content-type", "")
+        if resp_headers is not None
+        else ""
+    )
+
+    if response.is_error:
+        logger.warning(
+            "Cloudflare returned HTTP %s. Body: %s",
+            status_code,
+            _response_body(response, limit=500),
+        )
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            "Cloudflare image backup rejected the request.",
+        )
+
+    image_bytes: bytes | None = None
+    detected_format = _detect_image_format(content)
+
+    if detected_format is not None:
+        image_bytes = content
+    elif "application/json" in content_type.lower() or content.lstrip().startswith(b"{"):
+        try:
+            payload = response.json()
+        except ValueError:
+            logger.warning("Cloudflare returned invalid JSON")
+            raise HTTPException(
+                502,
+                "Cloudflare image backup returned invalid JSON.",
+            )
+
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            logger.warning("Cloudflare JSON error payload: %s", payload)
+            raise HTTPException(
+                502,
+                "Cloudflare image backup failed to generate an image.",
+            )
+
+        result = payload.get("result")
+        raw_b64 = result.get("image") if isinstance(result, dict) else result
+
+        if isinstance(raw_b64, str) and raw_b64.strip():
+            b64_clean = raw_b64.split(",", 1)[-1].strip()
+            try:
+                image_bytes = base64.b64decode(b64_clean, validate=True)
+            except Exception:
+                logger.warning("Cloudflare returned invalid base64 image data")
+                raise HTTPException(
+                    502,
+                    "Cloudflare image backup returned corrupted image data.",
+                )
+            detected_format = _detect_image_format(image_bytes)
+
+    if not image_bytes or detected_format is None:
+        logger.warning(
+            "Cloudflare returned unrecognized image payload (HTTP %s, Content-Type: %s, %d bytes)",
+            status_code,
+            content_type,
+            len(content),
+        )
+        raise HTTPException(
+            502,
+            "Cloudflare image backup returned an invalid image payload.",
+        )
+
+    filename = f"{uuid.uuid4()}.{detected_format}"
+    output_path = UPLOADS / filename
+
+    try:
+        output_path.write_bytes(image_bytes)
+    except OSError:
+        output_path.unlink(missing_ok=True)
+        logger.exception("Failed to write Cloudflare image to %s", output_path)
+        raise HTTPException(500, "Failed to save generated image.")
+
+    if not output_path.exists() or output_path.stat().st_size == 0:
+        output_path.unlink(missing_ok=True)
+        raise HTTPException(502, "Cloudflare image backup produced an empty file.")
+
+    return {
+        "status": "completed",
+        "media_url": f"/media/{filename}",
+        "model": model,
+        "provider": "cloudflare",
+        "format": detected_format,
+    }
+
+
+async def pollinations_image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+    # Cloudflare first, Pollinations as backup
+    try:
+        return await cloudflare_image_generate(prompt, region_hint)
+    except HTTPException as exc:
+        logger.warning(
+            "Cloudflare failed (HTTP %s: %s); falling back to Pollinations.",
+            exc.status_code,
+            exc.detail,
+        )
+        return await _pollinations_image_generate(prompt, region_hint)
+
+# ============================================================
+# IMAGE GENERATION - MAIN ROUTER
+# ============================================================
+
+async def image_generate(
+    prompt: str,
+    region_hint: str | None = None,
+):
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise HTTPException(
+            422,
+            "Image prompt cannot be empty.",
+        )
+
+    provider = settings.image_provider.lower()
+
+    if provider == "pollinations":
+        return await pollinations_image_generate(prompt, region_hint)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "message": (
+                "Image demo mode. Set IMAGE_PROVIDER=pollinations."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported IMAGE_PROVIDER. Use demo or pollinations.",
+    )
+
+
+# ============================================================
+# SPEECH-TO-TEXT - GROQ
+# ============================================================
+
+async def groq_transcribe(file: UploadFile):
+
+    if not settings.groq_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Groq speech-to-text is not configured. "
+                "Set GROQ_API_KEY and ASR_PROVIDER=groq."
+            ),
+        )
+
+    raw = await file.read()
+
+    if not raw:
+        raise HTTPException(
+            422,
+            "Audio file is empty.",
+        )
+
+    filename = Path(file.filename or "audio.wav").name
+    content_type = file.content_type or "application/octet-stream"
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                GROQ_TRANSCRIPTION_URL,
+                headers={
+                    "Authorization": (
+                        f"Bearer {settings.groq_api_key}"
+                    )
+                },
+                files={
+                    "file": (
+                        filename,
+                        raw,
+                        content_type,
+                    )
+                },
+                data={
+                    "model": settings.groq_asr_model,
+                    "response_format": "json",
+                },
+            )
+
+    except httpx.TimeoutException:
+        logger.exception("Groq transcription timed out")
+        raise HTTPException(
+            504,
+            "The speech-to-text service timed out. Please try again.",
+        )
+
+    except httpx.RequestError:
+        logger.exception("Unable to reach Groq")
+        raise HTTPException(
+            503,
+            "The speech-to-text service is temporarily unreachable.",
+        )
+
+    if response.is_error:
+        status_code = response.status_code
+
+        logger.warning(
+            "Groq returned HTTP %s. Provider response: %s",
+            status_code,
+            _response_body(response),
+        )
+
+        if status_code in (401, 403):
+            detail = (
+                "Groq authentication failed. Check GROQ_API_KEY."
+            )
+
+        elif status_code == 429:
+            detail = (
+                "Groq free-tier quota was reached. Please try again later."
+            )
+
+        elif status_code >= 500:
+            detail = "Groq is temporarily unavailable."
+
+        else:
+            detail = (
+                "Groq rejected the audio file. Check the format and size."
+            )
+
+        raise HTTPException(
+            429 if status_code == 429 else 503,
+            detail,
+        )
+
+    try:
+        payload = response.json()
+
+        if not isinstance(payload, dict):
+            raise ValueError("Expected a JSON object.")
+
+        text = payload.get("text", "")
+
+    except (ValueError, TypeError, AttributeError):
+        logger.exception("Groq returned an unexpected response")
+        raise HTTPException(
+            502,
+            "The speech-to-text service returned an unexpected response.",
+        )
+
+    text = _require_nonempty_text(
+        text,
+        "The speech-to-text service returned no transcript.",
+    )
+
+    return {
+        "status": "completed",
+        "transcript": text,
+        "model": settings.groq_asr_model,
+        "provider": "groq",
+    }
+
+
+# ============================================================
+# SPEECH-TO-TEXT - MAIN ROUTER
+# ============================================================
+
+async def transcribe(file: UploadFile):
+
+    provider = settings.asr_provider.lower()
+
+    if provider == "groq":
+        return await groq_transcribe(file)
+
+    if provider == "whisper":
+
+        filename = Path(
+            file.filename or "audio.wav"
+        ).name
+
+        path = UPLOADS / f"{uuid.uuid4()}_{filename}"
+
+        try:
+            import whisper  # pyright: ignore[reportMissingImports]
+
+            path.write_bytes(await file.read())
+
+            model = whisper.load_model(settings.whisper_model)
+            result = model.transcribe(str(path))
+
+            transcript = result.get("text", "")
+
+            transcript = _require_nonempty_text(
+                transcript,
+                "Whisper returned an empty transcript.",
+            )
+
+            return {
+                "status": "completed",
+                "transcript": transcript,
+                "model": "Whisper",
+            }
+
+        except ImportError:
+            raise HTTPException(
+                503,
+                "Install requirements-audio.txt to enable local Whisper.",
+            )
+
+        except HTTPException:
+            raise
+
+        except Exception:
+            logger.exception("Whisper transcription failed")
+
+            raise HTTPException(
+                503,
+                "Whisper transcription failed.",
+            )
+
+        finally:
+            path.unlink(missing_ok=True)
+
+    if provider == "demo":
+        return {
+            "status": "demo",
+            "transcript": (
+                "Transcription demo. Set ASR_PROVIDER=groq "
+                "and GROQ_API_KEY to enable Groq Whisper."
+            ),
+        }
+
+    raise HTTPException(
+        503,
+        "Unsupported ASR_PROVIDER. Use demo, groq, or whisper.",
+    )
+</file>
+
+<file path="docs/PRODUCT_NOTES.md">
+# AfriVoiceAI product notes
+
+AfriVoiceAI is an early-stage creator workspace. The current implementation includes email/password authentication, user-defined recovery questions with hashed answers and cooldowns, email reset fallback for accounts not yet enrolled, a monthly free usage counter, MongoDB generation history, feedback, consent preference fields, and demo/local model adapters. Hosted text supports direct Google Gemini API and optional AI Gateway modes. Gemini free-tier use requires a server-side Google API key, has quotas, and may use submitted content to improve Google products; do not send sensitive customer data through it.
+
+Speech (Kokoro), transcription (Whisper) and image generation (FLUX) are optional adapters, not production-ready hosted capabilities. Language quality—especially Nigerian English, Pidgin, Yorùbá, Igbo and Hausa—must be measured with native speakers before support is claimed.
+
+The brand palette is green, gold and white. Detailed requirements, personas, acceptance criteria, privacy expectations and roadmap are in [PRD.md](PRD.md).
+
+Not implemented: video, payments, admin/moderation, email verification, account deletion, production media storage, background jobs, consent withdrawal, model fine-tuning, site-wide rate limiting and comprehensive automated tests.
+
+Before public launch: remove any temporary broad database network allowlist, implement consent and deletion workflows, move media to private object storage, validate model-provider costs and retention, run native-speaker evaluations, and add monitoring and security testing.
+</file>
+
+<file path=".env.example">
+APP_NAME=AfriVoice AI
+ENVIRONMENT=development
+API_PREFIX=/api/v1
+MONGODB_URL=mongodb://mongo:27017
+MONGODB_DATABASE=afrivoice
+JWT_SECRET=change-this-long-random-secret
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=1440
+FRONTEND_URL=http://localhost:5173
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
+CORS_ORIGINS=http://localhost:5173
+AI_MODE=demo
+AI_GATEWAY_API_KEY=
+AI_GATEWAY_MODEL=
+GOOGLE_GENERATIVE_AI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
+OLLAMA_BASE_URL=http://ollama:11434
+OLLAMA_MODEL=llama3.2:3b
+TTS_PROVIDER=demo
+ASR_PROVIDER=demo
+WHISPER_MODEL=base
+IMAGE_PROVIDER=demo
+MONTHLY_GENERATION_LIMIT=30
+MAX_UPLOAD_MB=15
+</file>
+
+<file path="backend/app/core/config.py">
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # Application
+    app_name: str = "AfriVoice AI"
+    environment: str = "development"
+    api_prefix: str = "/api/v1"
+
+    # Database
+    mongodb_url: str = "mongodb://localhost:27017"
+    mongodb_database: str = "afrivoice"
+
+    # Authentication
+    jwt_secret: str = "development-only-change-this"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 1440
+
+    # Frontend and CORS
+    frontend_url: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173"
+
+    # Email / SMTP
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+
+    # Text generation
+    ai_mode: Literal["demo", "local", "gateway", "gemini", "ollama"] = "demo"
+
+    # AI Gateway
+    ai_gateway_api_key: str = ""
+    ai_gateway_model: str = ""
+
+    # Google Gemini
+    google_generative_ai_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+
+    # Ollama
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:3b"
+
+    # Text-to-speech
+    tts_provider: str = "demo"
+    edge_tts_voice: str = "en-NG-EzinneNeural"
+
+    # Speech recognition
+    asr_provider: str = "demo"
+    whisper_model: str = "base"
+    groq_api_key: str = ""
+    groq_asr_model: str = "whisper-large-v3-turbo"
+
+    # Image generation
+    image_provider: str = "pollinations"
+
+    # Cloudflare Workers AI - Image fallback
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+
+    # Usage limits
+    monthly_generation_limit: int = 30
+    max_upload_mb: int = 15
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+    )
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
+
+
+settings = Settings()
+</file>
+
+<file path="backend/tests/test_auth_password_reset.py">
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from bson import ObjectId
+
+from app.api.routes import auth
+from app.core.security import verify_password
+from app.models.schemas import RegisterIn
+
+
+class PasswordResetTests(unittest.TestCase):
+    def test_registration_hashes_recovery_answer(self):
+        saved = {}
+
+        def insert_one(document):
+            saved.update(document)
+            return SimpleNamespace(inserted_id=ObjectId())
+
+        fake_db = SimpleNamespace(users=SimpleNamespace(insert_one=insert_one))
+        data = RegisterIn(
+            email="ada@example.com",
+            password="test-password-123",
+            display_name="Ada",
+            recovery_question="What is my private phrase?",
+            recovery_answer="  Blue   River  ",
+        )
+
+        with patch.object(auth, "db", fake_db):
+            auth.register(data)
+
+        self.assertNotIn("recovery_answer", saved)
+        self.assertNotEqual(saved["recovery_answer_hash"], "blue river")
+        self.assertTrue(verify_password("blue river", saved["recovery_answer_hash"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
+</file>
+
+<file path="backend/app/api/routes/auth.py">
+import hashlib
+import logging
+import secrets
+import smtplib
+import ssl
+from datetime import datetime,timedelta,timezone
+from email.message import EmailMessage
+from urllib.parse import urlencode
+from fastapi import APIRouter,Depends,HTTPException,Request
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
+from app.db.mongo import db
+from app.api.deps import current_user
+from app.models.schemas import (
+    LoginIn,
+    PasswordResetIn,
+    PasswordResetRequestIn,
+    RecoveryQuestionLookupIn,
+    RecoveryQuestionResetIn,
+    RecoveryQuestionSetupIn,
+    RegisterIn,
+)
+from app.core.security import hash_password,verify_password,create_access_token
+from app.core.config import settings
+router=APIRouter(prefix='/auth',tags=['authentication'])
+limiter=Limiter(key_func=get_remote_address,default_limits=[])
+logger=logging.getLogger(__name__)
+RECOVERY_ATTEMPT_LIMIT=5
+RECOVERY_LOCK_MINUTES=15
+
+def normalize_recovery_answer(answer:str)->str:
+    return ' '.join(answer.split()).casefold()
+
+def validate_recovery_fields(question:str,answer:str)->tuple[str,str]:
+    normalized_question=question.strip()
+    normalized_answer=normalize_recovery_answer(answer)
+    if len(normalized_question)<8:
+        raise HTTPException(422,'Recovery question must be at least 8 characters')
+    if len(normalized_answer)<8:
+        raise HTTPException(422,'Recovery answer must be at least 8 non-space characters')
+    return normalized_question,normalized_answer
+
+def send_password_reset_email(email:str,token:str):
+    message=EmailMessage()
+    message['Subject']='Reset your AfriVoiceAI password'
+    message['From']=settings.smtp_from_email
+    message['To']=email
+    reset_url=f"{settings.frontend_url.rstrip('/')}/?{urlencode({'reset_token':token})}"
+    message.set_content(
+        f"Use this link to reset your AfriVoiceAI password. It expires in one hour:\n\n"
+        f"{reset_url}\n\nIf you did not request a password reset, you can ignore this email."
+    )
+    with smtplib.SMTP(settings.smtp_host,settings.smtp_port,timeout=10) as server:
+        server.starttls(context=ssl.create_default_context())
+        if settings.smtp_username:
+            server.login(settings.smtp_username,settings.smtp_password)
+        server.send_message(message)
+
+@router.post('/register')
+def register(data:RegisterIn):
+    question,answer=validate_recovery_fields(data.recovery_question,data.recovery_answer)
+    doc={'email':data.email.lower(),'display_name':data.display_name.strip(),'password_hash':hash_password(data.password),'recovery_question':question,'recovery_answer_hash':hash_password(answer),'tier':'free','usage_month':datetime.now(timezone.utc).strftime('%Y-%m'),'usage_count':0,'token_version':0,'consent':{'platform_use':False,'evaluation':False,'model_training':False},'created_at':datetime.now(timezone.utc)}
+    try: res=db.users.insert_one(doc)
+    except DuplicateKeyError: raise HTTPException(409,'An account with this email already exists')
+    uid=str(res.inserted_id); return {'access_token':create_access_token(uid,0),'token_type':'bearer','user':{'id':uid,'email':doc['email'],'display_name':doc['display_name'],'tier':'free','has_recovery_question':True}}
+
+@limiter.limit("10/minute")
+@router.post('/login')
+def login(request:Request,data:LoginIn):
+    u=db.users.find_one({'email':data.email.lower()})
+    if not u or not verify_password(data.password,u['password_hash']): raise HTTPException(401,'Incorrect email or password')
+    uid=str(u['_id']); return {'access_token':create_access_token(uid,u.get('token_version',0)),'token_type':'bearer','user':{'id':uid,'email':u['email'],'display_name':u['display_name'],'tier':u.get('tier','free'),'has_recovery_question':bool(u.get('recovery_answer_hash'))}}
+
+@router.put('/recovery-question')
+def set_recovery_question(data:RecoveryQuestionSetupIn,user=Depends(current_user)):
+    account=db.users.find_one({'_id':ObjectId(user['id'])})
+    if not account or not verify_password(data.current_password,account['password_hash']):
+        raise HTTPException(401,'Current password is incorrect')
+
+    question,answer=validate_recovery_fields(data.question,data.answer)
+    db.users.update_one(
+        {'_id':ObjectId(user['id'])},
+        {'$set':{
+            'recovery_question':question,
+            'recovery_answer_hash':hash_password(answer),
+        },'$unset':{
+            'recovery_failed_attempts':'',
+            'recovery_locked_until':'',
+        }},
+    )
+    return {'has_recovery_question':True}
+
+@limiter.limit("10/minute")
+@router.post('/recovery-question')
+def get_recovery_question(request:Request,data:RecoveryQuestionLookupIn):
+    account=db.users.find_one(
+        {'email':data.email.lower()},
+        {'recovery_question':1,'recovery_answer_hash':1},
+    )
+    if account and account.get('recovery_question') and account.get('recovery_answer_hash'):
+        return {'question':account['recovery_question'],'available':True}
+    # Generic response: never reveal whether the email is registered,
+    # whether a recovery question exists, or whether the account exists at all.
+    return {'question':None,'available':False}
+
+@limiter.limit("5/minute")
+@router.post('/reset-password-question')
+def reset_password_with_question(request:Request,data:RecoveryQuestionResetIn):
+    account=db.users.find_one({'email':data.email.lower()})
+    if not account or not account.get('recovery_answer_hash'):
+        raise HTTPException(400,'Recovery details are invalid.')
+
+    now=datetime.now(timezone.utc)
+    locked_until=account.get('recovery_locked_until')
+    if locked_until and locked_until.tzinfo is None:
+        locked_until=locked_until.replace(tzinfo=timezone.utc)
+    if locked_until and locked_until>now:
+        raise HTTPException(429,'Too many incorrect recovery attempts. Try again later.')
+    if locked_until:
+        db.users.update_one(
+            {'_id':account['_id'],'recovery_locked_until':{'$lte':now}},
+            {'$set':{'recovery_failed_attempts':0},
+             '$unset':{'recovery_locked_until':''}},
+        )
+
+    answer=normalize_recovery_answer(data.answer)
+    if not verify_password(answer,account['recovery_answer_hash']):
+        db.users.update_one(
+            {'_id':account['_id']},
+            {'$inc':{'recovery_failed_attempts':1}},
+        )
+        attempts=db.users.find_one(
+            {'_id':account['_id']},
+            {'recovery_failed_attempts':1},
+        ).get('recovery_failed_attempts',0)
+        if attempts>=RECOVERY_ATTEMPT_LIMIT:
+            db.users.update_one(
+                {'_id':account['_id']},
+                {'$set':{'recovery_locked_until':now+timedelta(minutes=RECOVERY_LOCK_MINUTES)}},
+            )
+            raise HTTPException(429,'Too many incorrect recovery attempts. Try again later.')
+        raise HTTPException(400,'Recovery details are invalid.')
+
+    result=db.users.update_one(
+        {
+            '_id':account['_id'],
+            'recovery_answer_hash':account['recovery_answer_hash'],
+            '$or':[
+                {'recovery_locked_until':{'$exists':False}},
+                {'recovery_locked_until':{'$lte':now}},
+            ],
+        },
+        {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
+         '$unset':{
+             'password_reset_token_hash':'',
+             'password_reset_expires_at':'',
+             'recovery_failed_attempts':'',
+             'recovery_locked_until':'',
+         }},
+    )
+    if result.matched_count==0:
+        raise HTTPException(400,'Recovery details are invalid.')
+    return {'message':'Password reset successfully. You can now sign in.'}
+
+@limiter.limit("5/minute")
+@router.post('/forgot-password')
+def forgot_password(request:Request,data:PasswordResetRequestIn):
+    if not settings.smtp_host or not settings.smtp_from_email:
+        raise HTTPException(503,'Password reset email is not configured. Set SMTP_HOST and SMTP_FROM_EMAIL.')
+    if bool(settings.smtp_username)!=bool(settings.smtp_password):
+        raise HTTPException(503,'Password reset email credentials are incomplete. Set both SMTP_USERNAME and SMTP_PASSWORD.')
+
+    user=db.users.find_one({'email':data.email.lower()})
+    if not user:
+        return {'message':'If an account exists for this email, a password reset link will be sent.'}
+
+    token=secrets.token_urlsafe(32)
+    now=datetime.now(timezone.utc)
+    db.users.update_one(
+        {'_id':user['_id']},
+        {'$set':{
+            'password_reset_token_hash':hashlib.sha256(token.encode()).hexdigest(),
+            'password_reset_expires_at':now+timedelta(hours=1),
+        }},
+    )
+    try:
+        send_password_reset_email(user['email'],token)
+    except Exception as error:
+        logger.exception('Could not send password reset email')
+        db.users.update_one(
+            {'_id':user['_id'],'password_reset_token_hash':hashlib.sha256(token.encode()).hexdigest()},
+            {'$unset':{'password_reset_token_hash':'','password_reset_expires_at':''}},
+        )
+        raise HTTPException(503,'Password reset email could not be sent. Please try again later.') from error
+    return {'message':'If an account exists for this email, a password reset link will be sent.'}
+
+@router.post('/reset-password')
+def reset_password(data:PasswordResetIn):
+    now=datetime.now(timezone.utc)
+    token_hash=hashlib.sha256(data.token.encode()).hexdigest()
+    result=db.users.update_one(
+        {
+            'password_reset_token_hash':token_hash,
+            'password_reset_expires_at':{'$gt':now},
+        },
+        {'$set':{'password_hash':hash_password(data.password)},
+         '$inc':{'token_version':1},
+         '$unset':{'password_reset_token_hash':'','password_reset_expires_at':''}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(400,'This password reset link is invalid or has expired. Request a new link.')
+    return {'message':'Password reset successfully. You can now sign in.'}
+</file>
+
+<file path="frontend/src/styles.css">
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+
+:root {
+  color-scheme: light;
+  font-family: 'DM Sans', sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --green-950: #0b3526;
+  --green-900: #104c34;
+  --green-800: #17613f;
+  --green-700: #1d7149;
+  --green-100: #eaf4ed;
+  --green-50: #f3f8f4;
+  --gold-600: #9c7410;
+  --gold-500: #c39a2e;
+  --gold-300: #e3c76f;
+  --gold-100: #fbf4df;
+  --canvas: #f6f8f6;
+  --white: #fff;
+  --ink: #193329;
+  --muted: #647a70;
+  --line: #e0e9e2;
+  --danger: #a93232;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--gold-500);
+  outline-offset: 3px;
+}
+
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--white);
+}
+
+.brand-mark {
+  position: relative;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 13px;
+  background: var(--gold-500);
+  color: var(--green-950);
+  font-family: Manrope, sans-serif;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -2px;
+  box-shadow: 0 6px 18px rgb(195 154 46 / 20%);
+}
+
+.brand-mark span:first-child {
+  transform: translateX(-3px);
+}
+
+.brand-mark span:last-child {
+  position: absolute;
+  transform: translateX(4px);
+}
+
+.brand-name {
+  font-family: Manrope, sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+}
+
+.brand-name span {
+  color: var(--gold-300);
+}
+
+.brand-lockup-compact .brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+.brand-lockup-compact .brand-name {
+  font-size: 15px;
+}
+
+.eyebrow {
+  display: block;
+  color: var(--green-700);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  line-height: 1.5;
+}
+
+.eyebrow-on-dark {
+  color: #d7e6db;
+}
+
+.button {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 700;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.button-primary {
+  background: var(--green-800);
+  color: var(--white);
+  box-shadow: 0 7px 16px rgb(23 97 63 / 15%);
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--green-900);
+  box-shadow: 0 9px 20px rgb(23 97 63 / 22%);
+}
+
+.button-secondary {
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--green-800);
+}
+
+.button-secondary:hover:not(:disabled) {
+  background: var(--green-100);
+}
+
+.icon-button {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+}
+
+.icon-button:hover {
+  background: rgb(255 255 255 / 10%);
+}
+
+.auth-page {
+  display: grid;
+  min-height: 100vh;
+  grid-template-columns: minmax(0, 1.05fr) minmax(440px, 0.95fr);
+  background: var(--white);
+}
+
+.auth-story {
+  position: relative;
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  overflow: hidden;
+  padding: clamp(32px, 5vw, 72px);
+  background:
+    radial-gradient(ellipse at 82% 82%, rgb(29 113 73 / 65%), transparent 48%),
+    linear-gradient(145deg, #0b3526 4%, #104c34 55%, #145c3d 100%);
+  color: var(--white);
+}
+
+.auth-story::before {
+  position: absolute;
+  right: -120px;
+  bottom: -180px;
+  width: 480px;
+  height: 480px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 50%;
+  content: '';
+}
+
+.auth-story-copy {
+  position: relative;
+  z-index: 1;
+  width: min(570px, 100%);
+  margin-top: clamp(74px, 12vh, 132px);
+}
+
+.auth-story-copy h1 {
+  margin: 20px 0 16px;
+  font-family: Manrope, sans-serif;
+  font-size: clamp(42px, 5.4vw, 72px);
+  font-weight: 800;
+  letter-spacing: -3.8px;
+  line-height: 1.04;
+}
+
+.auth-story-copy h1 span {
+  color: var(--gold-300);
+}
+
+.auth-story-copy p {
+  max-width: 390px;
+  margin: 0;
+  color: #d9e8dd;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.story-art {
+  position: relative;
+  width: min(460px, 100%);
+  height: 220px;
+  margin-top: auto;
+  margin-bottom: 30px;
+}
+
+.story-orbit {
+  position: absolute;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  transform: rotate(-24deg);
+}
+
+.story-orbit-one {
+  top: 28px;
+  left: 18px;
+  width: 350px;
+  height: 118px;
+}
+
+.story-orbit-two {
+  top: 20px;
+  left: 89px;
+  width: 220px;
+  height: 170px;
+  transform: rotate(38deg);
+}
+
+.story-sun {
+  position: absolute;
+  top: 35px;
+  left: 145px;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f1d77c, #c39a2e);
+  box-shadow: 0 0 75px rgb(227 199 111 / 30%);
+}
+
+.story-card {
+  position: absolute;
+  right: 2px;
+  bottom: 12px;
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 17px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 10%);
+  color: var(--white);
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(12px);
+}
+
+.story-card svg:first-child {
+  color: var(--gold-300);
+}
+
+.story-card svg:last-child {
+  margin-left: 6px;
+  color: #d8e6db;
+}
+
+.auth-story-footer {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: #c4d6ca;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.8px;
+}
+
+.auth-panel {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 48px;
+}
+
+.auth-form-wrap {
+  width: min(410px, 100%);
+  animation: rise-in 350ms ease both;
+}
+
+.auth-form-wrap > .eyebrow {
+  margin-bottom: 12px;
+}
+
+.auth-form-wrap h2 {
+  margin: 0;
+  font-family: Manrope, sans-serif;
+  font-size: clamp(27px, 3vw, 34px);
+  font-weight: 800;
+  letter-spacing: -1.2px;
+}
+
+.auth-intro {
+  margin: 10px 0 30px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.forgot-password {
+  align-self: flex-end;
+  margin-top: -8px;
+}
+
+.form-success {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid #cfe5d6;
+  border-radius: 8px;
+  background: #f0faf3;
+  color: var(--green-800);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.field input,
+.field textarea,
+.field select {
+  width: 100%;
+  border: 1px solid #dbe5dd;
+  border-radius: 9px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.field input,
+.field select {
+  min-height: 48px;
+  padding: 0 13px;
+}
+
+.field textarea {
+  min-height: 150px;
+  padding: 14px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: #91a097;
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.recovery-question-prompt {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+  color: var(--green-900);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  border-color: var(--green-700);
+  outline: 0;
+  box-shadow: 0 0 0 3px rgb(29 113 73 / 11%);
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 5px;
+  padding: 0 17px;
+  font-size: 14px;
+}
+
+.auth-submit svg {
+  margin-left: auto;
+}
+
+.auth-switch {
+  margin: 24px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.text-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green-800);
+  font-weight: 700;
+}
+
+.text-button:hover {
+  color: var(--green-950);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 35px 0 0;
+  color: #829188;
+  font-size: 11px;
+}
+
+.auth-note svg {
+  color: var(--gold-600);
+}
+
+.auth-mobile-brand {
+  display: none;
+}
+
+.form-error {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid #f0d2cf;
+  border-radius: 8px;
+  background: #fff5f4;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.studio-shell {
+  display: grid;
+  min-height: 100vh;
+  grid-template-columns: 252px minmax(0, 1fr);
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  height: 100vh;
+  min-height: 640px;
+  flex-direction: column;
+  padding: 27px 19px 18px;
+  background:
+    radial-gradient(ellipse at 5% 0%, rgb(29 113 73 / 30%), transparent 40%),
+    var(--green-950);
+  color: var(--white);
+}
+
+.sidebar .brand-lockup {
+  padding: 0 4px;
+}
+
+.sidebar-divider {
+  height: 1px;
+  margin: 27px 4px 25px;
+  background: rgb(255 255 255 / 12%);
+}
+
+.sidebar-label {
+  padding: 0 11px;
+  color: #a8c0b1;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.sidebar-link {
+  position: relative;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 11px;
+  border-radius: 9px;
+  color: #c5d6cb;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.sidebar-link:hover,
+.sidebar-link.active {
+  background: rgb(255 255 255 / 9%);
+  color: var(--white);
+}
+
+.sidebar-link.active svg {
+  color: var(--gold-300);
+}
+
+.nav-indicator {
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--gold-300);
+}
+
+.sidebar-spacer {
+  flex: 1;
+  min-height: 28px;
+}
+
+.usage-card {
+  padding: 15px 14px 14px;
+  border: 1px solid rgb(255 255 255 / 13%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.usage-heading,
+.usage-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.usage-heading {
+  color: #d5e2d9;
+  font-size: 11px;
+}
+
+.usage-heading svg {
+  color: var(--gold-300);
+}
+
+.usage-count {
+  justify-content: flex-start;
+  gap: 5px;
+  margin: 12px 0 10px;
+}
+
+.usage-count strong {
+  font-family: Manrope, sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.usage-count span {
+  color: #b6cabe;
+  font-size: 10px;
+}
+
+.usage-track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 15%);
+}
+
+.usage-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--gold-300);
+  transition: width 200ms ease;
+}
+
+.usage-card p {
+  margin: 9px 0 0;
+  color: #a9beb0;
+  font-size: 9px;
+}
+
+.mobile-usage {
+  display: none;
+}
+
+.profile-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 2px 0;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+}
+
+.avatar {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgb(195 154 46 / 50%);
+  border-radius: 50%;
+  background: #254f3d;
+  color: #f2d981;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.profile-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.profile-copy strong {
+  overflow: hidden;
+  color: var(--white);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-copy small {
+  color: #adc2b4;
+  font-size: 9px;
+}
+
+.signout-button {
+  color: #c1d1c7;
+}
+
+.studio-main {
+  min-width: 0;
+}
+
+.topbar {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  height: 68px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 22px;
+  padding: 0 clamp(22px, 4vw, 58px);
+  border-bottom: 1px solid var(--line);
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(14px);
+}
+
+.topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold-500);
+  box-shadow: 0 0 0 3px rgb(195 154 46 / 13%);
+}
+
+.topbar-profile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.avatar-small {
+  width: 30px;
+  height: 30px;
+  background: var(--green-100);
+  color: var(--green-900);
+}
+
+.mobile-brand,
+.mobile-nav {
+  display: none;
+}
+
+.mobile-signout {
+  display: none;
+}
+
+.studio-content {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 38px clamp(22px, 4vw, 58px) 25px;
+}
+
+.welcome-section {
+  display: flex;
+  min-height: 137px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 23px;
+}
+
+.welcome-copy h1 {
+  margin: 9px 0 5px;
+  font-family: Manrope, sans-serif;
+  font-size: clamp(25px, 3vw, 34px);
+  font-weight: 800;
+  letter-spacing: -1.4px;
+  line-height: 1.2;
+}
+
+.welcome-copy h1 span {
+  color: var(--green-700);
+}
+
+.welcome-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.welcome-seal {
+  display: flex;
+  width: 86px;
+  height: 86px;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid #eadcae;
+  border-radius: 50%;
+  background: var(--gold-100);
+  color: var(--green-900);
+  transform: rotate(8deg);
+}
+
+.welcome-seal span {
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.welcome-seal svg {
+  color: var(--gold-600);
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.42fr) minmax(275px, 0.8fr);
+  align-items: start;
+  gap: 19px;
+}
+
+.recovery-setup.card {
+  margin-bottom: 18px;
+  padding: 18px 20px;
+}
+
+.recovery-setup-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.recovery-setup-heading h2 {
+  margin: 4px 0 0;
+  font-family: Manrope, sans-serif;
+  font-size: 17px;
+}
+
+.recovery-setup-heading p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.recovery-setup-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.recovery-setup-form .form-error,
+.recovery-setup-actions {
+  grid-column: 1 / -1;
+}
+
+.recovery-setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.recovery-setup-actions .button {
+  padding: 0 15px;
+}
+
+.recovery-success {
+  margin-bottom: 16px;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+  box-shadow: 0 8px 26px rgb(22 57 38 / 4%);
+}
+
+.composer-card {
+  min-width: 0;
+  padding: clamp(19px, 2.5vw, 29px);
+}
+
+.card-heading,
+.recent-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+
+.card-heading h2,
+.recent-heading h2 {
+  margin: 5px 0 0;
+  font-family: Manrope, sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+}
+
+.preview-badge {
+  display: inline-flex;
+  min-height: 27px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid #efe3bb;
+  border-radius: 20px;
+  background: #fffaf0;
+  color: #80621b;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+}
+
+.preview-badge .status-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.creation-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 24px 0 22px;
+}
+
+.creation-tab {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 68px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.creation-tab:hover {
+  border-color: #b8d2c1;
+  background: #fbfdfb;
+}
+
+.creation-tab.selected {
+  border-color: var(--green-700);
+  background: var(--green-50);
+  box-shadow: 0 0 0 2px rgb(29 113 73 / 8%);
+}
+
+.tab-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--green-100);
+  color: var(--green-800);
+}
+
+.creation-tab:nth-child(2) .tab-icon {
+  background: var(--gold-100);
+  color: var(--gold-600);
+}
+
+.creation-tab:nth-child(3) .tab-icon {
+  background: #edf1e8;
+  color: #547044;
+}
+
+.tab-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tab-copy strong {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tab-copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  color: var(--green-700);
+}
+
+.composer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.prompt-field {
+  gap: 9px;
+}
+
+.prompt-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.optional-label {
+  color: #87958d;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.language-field {
+  max-width: 380px;
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 2px;
+}
+
+.quality-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.quality-note svg {
+  flex: 0 0 auto;
+  color: var(--gold-600);
+}
+
+.generate-button {
+  min-width: 145px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.generate-button svg:last-child {
+  margin-left: auto;
+}
+
+.button-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgb(255 255 255 / 35%);
+  border-top-color: var(--white);
+  border-radius: 50%;
+  animation: spin 750ms linear infinite;
+}
+
+.workspace-error {
+  margin-top: 15px;
+}
+
+.result-panel {
+  margin-top: 21px;
+  padding: 15px 16px;
+  border: 1px solid #e8dfc2;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #fffdf6, #fbf7e9);
+  animation: rise-in 220ms ease both;
+}
+
+.result-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.result-icon {
+  display: grid;
+  width: 33px;
+  height: 33px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e4f0e7;
+  color: var(--green-800);
+}
+
+.result-icon-pending {
+  background: #f5eedb;
+  color: #80641b;
+}
+
+.result-heading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.result-heading strong {
+  font-size: 12px;
+}
+
+.result-heading small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.result-text {
+  margin: 14px 0 0;
+  color: #334a3e;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.formatted-text > :first-child {
+  margin-top: 0;
+}
+
+.formatted-text > :last-child {
+  margin-bottom: 0;
+}
+
+.formatted-text h3 {
+  margin: 17px 0 8px;
+  color: #173c2c;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.formatted-text p {
+  margin: 0 0 12px;
+}
+
+.formatted-text ul,
+.formatted-text ol {
+  margin: 7px 0 14px;
+  padding-left: 22px;
+}
+
+.formatted-text li {
+  margin: 5px 0;
+  padding-left: 3px;
+}
+
+.formatted-text blockquote {
+  margin: 10px 0 14px;
+  padding: 9px 13px;
+  border-left: 3px solid var(--gold-300);
+  border-radius: 0 7px 7px 0;
+  background: rgb(228 240 231 / 55%);
+}
+
+.formatted-text hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid #e8dfc2;
+}
+
+.formatted-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f1eee5;
+  font-size: 0.92em;
+}
+
+.generated-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin-top: 15px;
+  border-radius: 9px;
+}
+
+.generated-audio {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.right-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.idea-card {
+  position: relative;
+  min-height: 220px;
+  overflow: hidden;
+  padding: 22px;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(29 113 73 / 90%), transparent 52%),
+    linear-gradient(145deg, #0b3526, #104c34);
+  color: var(--white);
+  box-shadow: 0 10px 26px rgb(11 53 38 / 12%);
+}
+
+.idea-card > *:not(.idea-decoration) {
+  position: relative;
+  z-index: 1;
+}
+
+.idea-icon {
+  display: grid;
+  width: 37px;
+  height: 37px;
+  margin-bottom: 18px;
+  place-items: center;
+  border: 1px solid rgb(227 199 111 / 45%);
+  border-radius: 10px;
+  background: rgb(195 154 46 / 15%);
+  color: var(--gold-300);
+}
+
+.idea-card h2 {
+  max-width: 250px;
+  margin: 9px 0 7px;
+  font-family: Manrope, sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  line-height: 1.3;
+}
+
+.idea-card p {
+  max-width: 300px;
+  margin: 0;
+  color: #d2e0d6;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.idea-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 18px;
+  color: var(--gold-300);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.idea-decoration {
+  position: absolute;
+  right: -20px;
+  bottom: -34px;
+  width: 160px;
+  height: 160px;
+  border: 1px solid rgb(255 255 255 / 11%);
+  border-radius: 50%;
+}
+
+.idea-decoration span {
+  position: absolute;
+  inset: 14px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 50%;
+}
+
+.idea-decoration span:nth-child(2) {
+  inset: 30px;
+}
+
+.idea-decoration span:nth-child(3) {
+  inset: 46px;
+  border-color: rgb(227 199 111 / 25%);
+}
+
+.recent-card {
+  overflow: hidden;
+  padding: 20px 19px 8px;
+}
+
+.recent-heading {
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.recent-heading h2 {
+  font-size: 17px;
+}
+
+.recent-count {
+  display: grid;
+  min-width: 27px;
+  height: 27px;
+  padding: 0 7px;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--green-50);
+  color: var(--green-800);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.empty-history {
+  display: flex;
+  min-height: 185px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 10px;
+  text-align: center;
+}
+
+.empty-history-icon {
+  display: grid;
+  width: 43px;
+  height: 43px;
+  margin-bottom: 12px;
+  place-items: center;
+  border: 1px solid #e6ecdf;
+  border-radius: 13px;
+  background: #f5f8ef;
+  color: #6a8056;
+}
+
+.empty-history strong {
+  font-size: 11px;
+}
+
+.empty-history p {
+  max-width: 220px;
+  margin: 6px 0 11px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.empty-history a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--green-800);
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.empty-history a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid #edf1ed;
+}
+
+.history-kind-icon {
+  display: grid;
+  width: 33px;
+  height: 33px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--green-50);
+  color: var(--green-800);
+}
+
+.history-item:nth-child(even) .history-kind-icon {
+  background: var(--gold-100);
+  color: var(--gold-600);
+}
+
+.history-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.history-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.history-copy small {
+  color: var(--muted);
+  font-size: 9px;
+  text-transform: capitalize;
+}
+
+.history-copy small span {
+  padding: 0 3px;
+  color: #a2afa7;
+}
+
+.studio-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+  padding: 15px 0 4px;
+  border-top: 1px solid var(--line);
+  color: #87958d;
+  font-size: 9px;
+}
+
+.studio-footer span:first-child {
+  color: var(--green-800);
+  font-weight: 700;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 1050px) {
+  .studio-shell {
+    grid-template-columns: 224px minmax(0, 1fr);
+  }
+
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 0.72fr);
+    gap: 14px;
+  }
+
+  .creation-tab {
+    gap: 7px;
+    padding: 9px 8px;
+  }
+
+  .tab-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .tab-copy small {
+    font-size: 7px;
+  }
+}
+
+@media (max-width: 850px) {
+  .auth-page {
+    grid-template-columns: minmax(0, 0.9fr) minmax(400px, 1.1fr);
+  }
+
+  .auth-story {
+    padding: 36px;
+  }
+
+  .auth-story-copy h1 {
+    font-size: 48px;
+  }
+
+  .auth-panel {
+    padding: 36px;
+  }
+
+  .studio-shell {
+    display: block;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .topbar {
+    justify-content: space-between;
+  }
+
+  .mobile-brand,
+  .mobile-nav {
+    display: flex;
+  }
+
+  .mobile-brand .brand-lockup {
+    color: var(--green-950);
+  }
+
+  .mobile-brand .brand-name span {
+    color: var(--green-700);
+  }
+
+  .mobile-nav {
+    gap: 17px;
+    margin-left: auto;
+  }
+
+  .mobile-nav a {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .mobile-nav a:hover {
+    color: var(--green-800);
+  }
+
+  .topbar-status {
+    display: none;
+  }
+
+  .mobile-usage {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-bottom: 20px;
+    padding: 12px 14px;
+    border: 1px solid #dce8df;
+    border-radius: 11px;
+    background: var(--white);
+    color: var(--green-800);
+  }
+
+  .mobile-usage > svg {
+    flex: 0 0 auto;
+    color: var(--gold-600);
+  }
+
+  .mobile-usage > span {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .mobile-usage strong {
+    font-size: 12px;
+  }
+
+  .mobile-usage small {
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  .mobile-signout {
+    display: inline-flex;
+    width: auto;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    background: var(--white);
+    color: var(--green-800);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .mobile-signout:hover {
+    background: var(--green-100);
+  }
+
+  .studio-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
+  }
+
+  .recovery-setup-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .auth-page {
+    display: block;
+    background: var(--canvas);
+  }
+
+  .auth-story {
+    display: none;
+  }
+
+  .auth-panel {
+    display: flex;
+    min-height: 100vh;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 24px;
+  }
+
+  .auth-mobile-brand {
+    display: block;
+    margin-bottom: clamp(54px, 11vh, 92px);
+  }
+
+  .auth-mobile-brand .brand-lockup {
+    color: var(--green-950);
+  }
+
+  .auth-mobile-brand .brand-name span {
+    color: var(--green-700);
+  }
+
+  .auth-mobile-brand .brand-mark {
+    box-shadow: none;
+  }
+
+  .auth-form-wrap {
+    margin: 0 auto;
+  }
+
+  .auth-form-wrap h2 {
+    font-size: 29px;
+  }
+
+  .studio-content {
+    padding: 27px 18px 20px;
+  }
+
+  .recovery-setup.card {
+    padding: 16px;
+  }
+
+  .recovery-setup-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .recovery-setup-heading .button {
+    padding: 0 13px;
+  }
+
+  .recovery-setup-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .topbar {
+    height: 60px;
+    gap: 10px;
+    padding: 0 14px;
+  }
+
+  .mobile-brand .brand-lockup {
+    gap: 7px;
+  }
+
+  .mobile-brand .brand-name {
+    font-size: 13px;
+  }
+
+  .mobile-brand .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    font-size: 12px;
+  }
+
+  .mobile-nav {
+    gap: 9px;
+  }
+
+  .mobile-nav a {
+    font-size: 10px;
+  }
+
+  .topbar-profile {
+    gap: 0;
+  }
+
+  .mobile-signout {
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+
+  .topbar-profile > span:not(.avatar) {
+    display: none;
+  }
+
+  .welcome-section {
+    min-height: 105px;
+    margin-bottom: 17px;
+  }
+
+  .welcome-copy h1 {
+    font-size: 26px;
+    letter-spacing: -1px;
+  }
+
+  .welcome-copy p {
+    max-width: 270px;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .welcome-seal {
+    width: 62px;
+    height: 62px;
+  }
+
+  .welcome-seal span {
+    font-size: 6px;
+  }
+
+  .welcome-seal svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+
+  .composer-card {
+    padding: 19px 16px;
+  }
+
+  .card-heading h2 {
+    font-size: 18px;
+  }
+
+  .preview-badge {
+    min-height: 24px;
+    padding: 0 7px;
+    font-size: 7px;
+  }
+
+  .creation-tabs {
+    gap: 6px;
+    margin: 20px 0;
+  }
+
+  .creation-tab {
+    min-height: 59px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 4px;
+    text-align: center;
+  }
+
+  .tab-icon {
+    width: 29px;
+    height: 29px;
+  }
+
+  .tab-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .tab-copy {
+    align-items: center;
+  }
+
+  .tab-copy strong {
+    font-size: 10px;
+  }
+
+  .tab-copy small {
+    display: none;
+  }
+
+  .tab-check {
+    top: 4px;
+    right: 4px;
+  }
+
+  .tab-check svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .prompt-label-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .optional-label {
+    font-size: 9px;
+  }
+
+  .field textarea {
+    min-height: 130px;
+  }
+
+  .composer-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .generate-button {
+    width: 100%;
+  }
+
+  .right-rail {
+    display: contents;
+  }
+
+  .idea-card {
+    min-height: 195px;
+  }
+
+  .recent-card {
+    padding: 19px 16px 7px;
+  }
+
+  .studio-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 8px;
+  }
+}
+
+@media (max-width: 380px) {
+  .topbar-profile,
+  .mobile-nav a:last-child {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</file>
+
+<file path="frontend/src/App.tsx">
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  History,
+  Image,
+  LayoutDashboard,
+  LogOut,
+  Mic,
+  Sparkles,
+  Video,
+  Wand2,
+} from 'lucide-react';
+import { api, getToken } from './api';
+
+type User = {
+  id: string;
+  email: string;
+  display_name: string;
+  has_recovery_question: boolean;
+};
+
+type CreationKind = 'text' | 'speech' | 'image';
+type AuthMode = 'register' | 'login' | 'forgot' | 'question' | 'reset';
+
+type GenerationOutput = {
+  status?: string;
+  text?: string;
+  message?: string;
+  media_url?: string;
+};
+
+type Generation = {
+  id: string;
+  kind: string;
+  prompt: string;
+  output?: GenerationOutput;
+  created_at?: string;
+};
+
+type Usage = {
+  used: number;
+  limit: number;
+};
+
+type AuthResponse = {
+  access_token: string;
+  user: User;
+};
+
+const generationKinds: Array<{
+  id: CreationKind;
+  label: string;
+  description: string;
+  Icon: typeof Sparkles;
+}> = [
+  { id: 'text', label: 'Text', description: 'Ideas into words', Icon: Sparkles },
+  { id: 'speech', label: 'Voice', description: 'Words into audio', Icon: Mic },
+  { id: 'image', label: 'Image', description: 'Ideas into visuals', Icon: Image },
+];
+
+const promptLabels: Record<CreationKind, string> = {
+  text: 'What would you like to create?',
+  speech: 'What should your voiceover say?',
+  image: 'Describe the image you have in mind',
+};
+
+const promptPlaceholders: Record<CreationKind, string> = {
+  text: 'A warm, memorable welcome message for a neighbourhood food business in Lagos…',
+  speech: 'Write or paste the words you want to hear spoken…',
+  image: 'A lively market at golden hour, with rich green and warm gold details…',
+};
+
+function renderInlineText(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*.+?\*\*|__.+?__|`[^`]+`|\*[^*]+?\*|_[^_]+?_)/g);
+
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+
+    if (part.startsWith('__') && part.endsWith('__')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index}>{part.slice(1, -1)}</code>;
+    }
+
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+
+    if (part.startsWith('_') && part.endsWith('_')) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+}
+
+function FormattedText({ text }: { text: string }) {
+  const blocks = text.trim().split(/\n\s*\n/).filter(Boolean);
+
+  return (
+    <div className="result-text formatted-text">
+      {blocks.map((block, index) => {
+        const lines = block.split('\n').map((line) => line.trim());
+        const heading = lines.length === 1 ? /^(#{1,6})\s+(.+)$/.exec(lines[0]) : null;
+
+        if (heading) {
+          return <h3 key={index}>{renderInlineText(heading[2])}</h3>;
+        }
+
+        if (lines.every((line) => /^>\s?/.test(line))) {
+          return (
+            <blockquote key={index}>
+              {renderInlineText(lines.map((line) => line.replace(/^>\s?/, '')).join(' '))}
+            </blockquote>
+          );
+        }
+
+        const listItemPattern = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/;
+
+        if (lines.every((line) => listItemPattern.test(line))) {
+          const ordered = /^\s*\d+[.)]\s+/.test(lines[0]);
+          const items = lines.map((line) => line.replace(listItemPattern, ''));
+
+          return ordered ? (
+            <ol key={index}>
+              {items.map((item, itemIndex) => (
+                <li key={itemIndex}>{renderInlineText(item)}</li>
+              ))}
+            </ol>
+          ) : (
+            <ul key={index}>
+              {items.map((item, itemIndex) => (
+                <li key={itemIndex}>{renderInlineText(item)}</li>
+              ))}
+            </ul>
+          );
+        }
+
+        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(block.trim())) {
+          return <hr key={index} />;
+        }
+
+        return <p key={index}>{renderInlineText(lines.join(' '))}</p>;
+      })}
+    </div>
+  );
+}
+
+function readStoredUser(): User | null {
+  try {
+    const stored = localStorage.getItem('av_user');
+    if (!stored) return null;
+
+    const value: unknown = JSON.parse(stored);
+
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      'id' in value &&
+      'email' in value &&
+      'display_name' in value &&
+      typeof value.id === 'string' &&
+      typeof value.email === 'string' &&
+      typeof value.display_name === 'string'
+    ) {
+      return {
+        id: value.id,
+        email: value.email,
+        display_name: value.display_name,
+        has_recovery_question:
+          'has_recovery_question' in value && value.has_recovery_question === true,
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+}
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+function formatDate(value?: string): string {
+  if (!value) return 'Just now';
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Recently';
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }).format(date);
+}
+
+function mediaUrl(path: string): string {
+  const apiBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1')
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/, '');
+
+  return `${apiBase}${path}`;
+}
+
+function BrandMark({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`brand-lockup${compact ? ' brand-lockup-compact' : ''}`}>
+      <span className="brand-mark" aria-hidden="true">
+        <span>A</span>
+        <span>V</span>
+      </span>
+      <span className="brand-name">
+        AfriVoice<span>AI</span>
+      </span>
+    </div>
+  );
+}
+
+function AuthScreen({
+  onAuthenticated,
+}: {
+  onAuthenticated: (user: User) => void;
+}) {
+  const [resetToken] = useState(
+    () => new URLSearchParams(window.location.search).get('reset_token') || '',
+  );
+  const [mode, setMode] = useState<AuthMode>(resetToken ? 'reset' : 'register');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [name, setName] = useState('');
+  const [recoveryQuestion, setRecoveryQuestion] = useState('');
+  const [recoveryAnswer, setRecoveryAnswer] = useState('');
+  const [recoveryPrompt, setRecoveryPrompt] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (resetToken) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, [resetToken]);
+
+  async function beginRecoveryWithQuestion() {
+    const response = await api<{ question: string | null; available: boolean }>(
+      '/auth/recovery-question',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      },
+    );
+
+    if (!response.available || !response.question) {
+      setSuccess(
+        'If an account exists for this email with a recovery question, continue below. Otherwise, request an email reset link.',
+      );
+      setRecoveryPrompt('');
+      setMode('forgot');
+      return;
+    }
+
+    setRecoveryPrompt(response.question);
+    setMode('question');
+  }
+
+  async function sendEmailResetLink() {
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      await api('/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+
+      setSuccess('If an account exists for this email, a password reset link will be sent.');
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      if (mode === 'forgot') {
+        await beginRecoveryWithQuestion();
+        return;
+      }
+
+      if (mode === 'question') {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+
+        await api('/auth/reset-password-question', {
+          method: 'POST',
+          body: JSON.stringify({ email, answer: recoveryAnswer, password }),
+        });
+
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setRecoveryAnswer('');
+        setSuccess('Your password has been reset. Sign in with your new password.');
+        return;
+      }
+
+      if (mode === 'reset') {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+
+        await api('/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ token: resetToken, password }),
+        });
+
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setSuccess('Your password has been reset. Sign in with your new password.');
+        return;
+      }
+
+      const body = mode === 'register'
+        ? {
+            email,
+            password,
+            display_name: name,
+            recovery_question: recoveryQuestion,
+            recovery_answer: recoveryAnswer,
+          }
+        : { email, password };
+
+      const response = await api<AuthResponse>(`/auth/${mode}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+
+      localStorage.setItem('av_token', response.access_token);
+      localStorage.setItem('av_user', JSON.stringify(response.user));
+      onAuthenticated(response.user);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isRegistering = mode === 'register';
+  const isLoggingIn = mode === 'login';
+  const isRequestingReset = mode === 'forgot';
+  const isRecoveringWithQuestion = mode === 'question';
+  const isResettingPassword = mode === 'reset';
+
+  const showsPassword =
+    isRegistering || isLoggingIn || isRecoveringWithQuestion || isResettingPassword;
+
+  return (
+    <main className="auth-page">
+      <section className="auth-story" aria-label="About AfriVoiceAI">
+        <BrandMark />
+
+        <div className="auth-story-copy">
+          <span className="eyebrow eyebrow-on-dark">A CREATIVE SPACE FOR AFRICAN VOICES</span>
+          <h1>
+            Your ideas,
+            <br />
+            <span>made for more.</span>
+          </h1>
+          <p>Find your words, shape your story, and bring your next idea to life.</p>
+        </div>
+
+        <div className="story-art" aria-hidden="true">
+          <div className="story-orbit story-orbit-one" />
+          <div className="story-orbit story-orbit-two" />
+          <div className="story-sun" />
+          <div className="story-card">
+            <Sparkles size={17} />
+            <span>Made for your next big idea</span>
+            <ArrowRight size={16} />
+          </div>
+        </div>
+
+        <p className="auth-story-footer">CREATE WITH CULTURE. SHARE WITH CONFIDENCE.</p>
+      </section>
+
+      <section className="auth-panel">
+        <div className="auth-mobile-brand">
+          <BrandMark compact />
+        </div>
+
+        <div className="auth-form-wrap">
+          <span className="eyebrow">
+            {isRegistering
+              ? 'YOUR STUDIO STARTS HERE'
+              : isLoggingIn
+                ? 'WELCOME BACK'
+                : 'ACCOUNT RECOVERY'}
+          </span>
+
+          <h2>
+            {isRegistering
+              ? 'Create your account'
+              : isLoggingIn
+                ? 'Sign in to your studio'
+                : isRequestingReset
+                  ? 'Reset your password'
+                  : isRecoveringWithQuestion
+                    ? 'Answer your recovery question'
+                    : 'Choose a new password'}
+          </h2>
+
+          <p className="auth-intro">
+            {isRegistering
+              ? 'A little space for all the ideas you’re ready to make real.'
+              : isLoggingIn
+                ? 'Pick up where your creativity left off.'
+                : isRequestingReset
+                  ? 'Enter your email to continue with your recovery question.'
+                  : isRecoveringWithQuestion
+                    ? 'Answer the recovery question you created when you signed up.'
+                    : 'Choose a new password for your AfriVoiceAI account.'}
+          </p>
+
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {isRegistering && (
+              <label className="field" htmlFor="display-name">
+                <span>Your name</span>
+                <input
+                  autoComplete="name"
+                  id="display-name"
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="e.g. Ada Okafor"
+                  required
+                  value={name}
+                />
+              </label>
+            )}
+
+            {!isResettingPassword && (
+              <label className="field" htmlFor="email">
+                <span>Email address</span>
+                <input
+                  autoComplete="email"
+                  id="email"
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  readOnly={isRecoveringWithQuestion}
+                  type="email"
+                  value={email}
+                />
+              </label>
+            )}
+
+            {isRegistering && (
+              <>
+                <label className="field" htmlFor="recovery-question">
+                  <span>Your recovery question</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-question"
+                    maxLength={160}
+                    minLength={8}
+                    onChange={(event) => setRecoveryQuestion(event.target.value)}
+                    placeholder="Create a question only you can answer"
+                    required
+                    value={recoveryQuestion}
+                  />
+                </label>
+
+                <label className="field" htmlFor="recovery-answer">
+                  <span>Your private answer</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-answer"
+                    maxLength={128}
+                    minLength={8}
+                    onChange={(event) => setRecoveryAnswer(event.target.value)}
+                    placeholder="Use a private, memorable phrase"
+                    required
+                    type="password"
+                    value={recoveryAnswer}
+                  />
+                  <small className="field-hint">
+                    Avoid facts others could find or guess. Your answer is stored as a hash.
+                  </small>
+                </label>
+              </>
+            )}
+
+            {isRecoveringWithQuestion && (
+              <>
+                <p className="recovery-question-prompt">{recoveryPrompt}</p>
+                <label className="field" htmlFor="recovery-answer">
+                  <span>Your private answer</span>
+                  <input
+                    autoComplete="off"
+                    id="recovery-answer"
+                    maxLength={128}
+                    minLength={8}
+                    onChange={(event) => setRecoveryAnswer(event.target.value)}
+                    required
+                    type="password"
+                    value={recoveryAnswer}
+                  />
+                </label>
+              </>
+            )}
+
+            {showsPassword && (
+              <label className="field" htmlFor="password">
+                <span>{isResettingPassword ? 'New password' : 'Password'}</span>
+                <input
+                  autoComplete={isLoggingIn ? 'current-password' : 'new-password'}
+                  id="password"
+                  minLength={8}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 8 characters"
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
+            )}
+
+            {isResettingPassword && (
+              <label className="field" htmlFor="confirm-password">
+                <span>Confirm new password</span>
+                <input
+                  autoComplete="new-password"
+                  id="confirm-password"
+                  minLength={8}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Enter your new password again"
+                  required
+                  type="password"
+                  value={confirmPassword}
+                />
+              </label>
+            )}
+
+            {isRecoveringWithQuestion && (
+              <label className="field" htmlFor="confirm-password">
+                <span>Confirm new password</span>
+                <input
+                  autoComplete="new-password"
+                  id="confirm-password"
+                  minLength={8}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Enter your new password again"
+                  required
+                  type="password"
+                  value={confirmPassword}
+                />
+              </label>
+            )}
+
+            {isRequestingReset && (
+              <button
+                className="text-button forgot-password"
+                disabled={busy || !email}
+                onClick={sendEmailResetLink}
+                type="button"
+              >
+                Send me an email reset link instead
+              </button>
+            )}
+
+            {isLoggingIn && (
+              <button
+                className="text-button forgot-password"
+                onClick={() => {
+                  setMode('forgot');
+                  setError('');
+                  setSuccess('');
+                }}
+                type="button"
+              >
+                Forgot password?
+              </button>
+            )}
+
+            {error && <p className="form-error" role="alert">{error}</p>}
+            {success && <p className="form-success" role="status">{success}</p>}
+
+            <button className="button button-primary auth-submit" disabled={busy} type="submit">
+              <span>
+                {busy
+                  ? 'Please wait…'
+                  : isRegistering
+                    ? 'Create my account'
+                    : isLoggingIn
+                      ? 'Sign in'
+                      : isRequestingReset
+                        ? 'Continue with recovery question'
+                        : isRecoveringWithQuestion
+                          ? 'Reset password'
+                          : 'Update password'}
+              </span>
+              {!busy && <ArrowRight size={17} />}
+            </button>
+          </form>
+
+          <p className="auth-switch">
+            {isRegistering || isLoggingIn ? (
+              <>
+                {isRegistering ? 'Already have an account?' : 'New to AfriVoiceAI?'}{' '}
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setMode(isRegistering ? 'login' : 'register');
+                    setError('');
+                    setSuccess('');
+                  }}
+                  type="button"
+                >
+                  {isRegistering ? 'Sign in' : 'Create an account'}
+                </button>
+              </>
+            ) : (
+              <button
+                className="text-button"
+                onClick={() => {
+                  setMode(isRecoveringWithQuestion ? 'forgot' : 'login');
+                  setError('');
+                  setSuccess('');
+                }}
+                type="button"
+              >
+                {isRecoveringWithQuestion ? 'Use email reset instead' : 'Back to sign in'}
+              </button>
+            )}
+          </p>
+
+          <p className="auth-note">
+            <Sparkles aria-hidden="true" size={14} />
+            An early preview for ideas in progress.
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const [kind, setKind] = useState<CreationKind>('text');
+  const [prompt, setPrompt] = useState(
+    'Create a friendly welcome message for a Nigerian small business.',
+  );
+  const [language, setLanguage] = useState('en-NG');
+
+  // Nigerian English voice selection. Female Ezinne is the default.
+  const [voice, setVoice] = useState('en-NG-EzinneNeural');
+
+  const [result, setResult] = useState<GenerationOutput | null>(null);
+  const [showPremium, setShowPremium] = useState(false);
+  const [history, setHistory] = useState<Generation[]>([]);
+  const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [hasRecoveryQuestion, setHasRecoveryQuestion] = useState(user.has_recovery_question);
+  const [showRecoverySetup, setShowRecoverySetup] = useState(false);
+  const [recoveryQuestion, setRecoveryQuestion] = useState('');
+  const [recoveryAnswer, setRecoveryAnswer] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [recoverySuccess, setRecoverySuccess] = useState('');
+  const [savingRecovery, setSavingRecovery] = useState(false);
+
+  async function refreshWorkspace() {
+    const [recentGenerations, monthlyUsage] = await Promise.all([
+      api<Generation[]>('/generations'),
+      api<Usage>('/generations/usage'),
+    ]);
+
+    setHistory(recentGenerations);
+    setUsage(monthlyUsage);
+  }
+
+  useEffect(() => {
+    if (!getToken()) return;
+
+    let active = true;
+
+    Promise.all([api<Generation[]>('/generations'), api<Usage>('/generations/usage')])
+      .then(([recentGenerations, monthlyUsage]) => {
+        if (!active) return;
+        setHistory(recentGenerations);
+        setUsage(monthlyUsage);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(errorMessage(requestError));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGenerate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setResult(null);
+
+    try {
+      // Send the selected voice only for speech generation.
+      const response = await api<{ output: GenerationOutput }>('/generations', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind,
+          prompt,
+          language,
+          ...(kind === 'speech' ? { voice } : {}),
+        }),
+      });
+
+      setResult(response.output);
+      await refreshWorkspace();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecoverySetup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingRecovery(true);
+    setRecoveryError('');
+    setRecoverySuccess('');
+
+    try {
+      await api('/auth/recovery-question', {
+        method: 'PUT',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          question: recoveryQuestion,
+          answer: recoveryAnswer,
+        }),
+      });
+
+      setHasRecoveryQuestion(true);
+      setShowRecoverySetup(false);
+      setRecoveryQuestion('');
+      setRecoveryAnswer('');
+      setCurrentPassword('');
+      setRecoverySuccess('Your recovery question is saved.');
+    } catch (requestError) {
+      setRecoveryError(errorMessage(requestError));
+    } finally {
+      setSavingRecovery(false);
+    }
+  }
+
+  const firstName = user.display_name.trim().split(/\s+/)[0] || 'Creator';
+  const remainingAttempts = Math.max(usage.limit - usage.used, 0);
+  const usagePercent =
+    usage.limit > 0 ? Math.min((usage.used / usage.limit) * 100, 100) : 0;
+
+  const resultImage =
+    result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
+
+  function chooseKind(nextKind: CreationKind) {
+    setKind(nextKind);
+    setShowPremium(false);
+    setResult(null);
+    setError('');
+  }
+
+  return (
+    <div className="studio-shell">
+      <aside className="sidebar">
+        <BrandMark />
+        <div className="sidebar-divider" />
+        <span className="sidebar-label">YOUR WORKSPACE</span>
+
+        <nav className="sidebar-nav" aria-label="Workspace navigation">
+          <a className="sidebar-link active" href="#studio">
+            <LayoutDashboard aria-hidden="true" size={18} />
+            <span>Studio</span>
+            <span className="nav-indicator" />
+          </a>
+          <a className="sidebar-link" href="#recent">
+            <History aria-hidden="true" size={18} />
+            <span>Recent creations</span>
+          </a>
+        </nav>
+
+        <div className="sidebar-spacer" />
+
+        <section className="usage-card" aria-label="Monthly generation usage">
+          <div className="usage-heading">
+            <span>This month</span>
+            <Sparkles aria-hidden="true" size={15} />
+          </div>
+          <div className="usage-count">
+            <strong>{usage.used}</strong>
+            <span>of {usage.limit} generations</span>
+          </div>
+          <div
+            aria-label={`${Math.round(usagePercent)} percent of monthly generations used`}
+            className="usage-track"
+            role="progressbar"
+            aria-valuemax={100}
+            aria-valuemin={0}
+            aria-valuenow={Math.round(usagePercent)}
+          >
+            <span style={{ width: `${usagePercent}%` }} />
+          </div>
+          <p>Your creative allowance resets monthly.</p>
+        </section>
+
+        <div className="profile-row">
+          <span className="avatar">{initials(user.display_name)}</span>
+          <span className="profile-copy">
+            <strong>{user.display_name}</strong>
+            <small>Creator account</small>
+          </span>
+          <button
+            aria-label="Sign out"
+            className="icon-button signout-button"
+            onClick={onSignOut}
+            title="Sign out"
+            type="button"
+          >
+            <LogOut aria-hidden="true" size={17} />
+          </button>
+        </div>
+      </aside>
+
+      <div className="studio-main">
+        <header className="topbar">
+          <div className="mobile-brand">
+            <BrandMark compact />
+          </div>
+
+          <nav className="mobile-nav" aria-label="Workspace navigation">
+            <a href="#studio">Studio</a>
+            <a href="#recent">Recent</a>
+          </nav>
+
+          <div className="topbar-status">
+            <span className="status-dot" />
+            <span>Early access</span>
+          </div>
+
+          <div className="topbar-profile">
+            <span className="avatar avatar-small">{initials(user.display_name)}</span>
+            <span>{firstName}</span>
+          </div>
+
+          <button
+            aria-label="Sign out"
+            className="icon-button mobile-signout"
+            onClick={onSignOut}
+            title="Sign out"
+            type="button"
+          >
+            <LogOut aria-hidden="true" size={16} />
+            <span>Sign out</span>
+          </button>
+        </header>
+
+        <main className="studio-content" id="studio">
+          <div
+            aria-label={`${remainingAttempts} of ${usage.limit} monthly attempts left. Resets monthly.`}
+            className="mobile-usage"
+          >
+            <Sparkles aria-hidden="true" size={17} />
+            <span>
+              <strong>{remainingAttempts} of {usage.limit} attempts left</strong>
+              <small>Your allowance resets monthly.</small>
+            </span>
+          </div>
+
+          <section className="welcome-section">
+            <div className="welcome-copy">
+              <span className="eyebrow">YOUR CREATIVE WORKSPACE</span>
+              <h1>
+                Good to see you, <span>{firstName}.</span>
+              </h1>
+              <p>What would you like to bring to life today?</p>
+            </div>
+
+            <div className="welcome-seal" aria-hidden="true">
+              <span>MADE</span>
+              <Sparkles size={19} />
+              <span>TO CREATE</span>
+            </div>
+          </section>
+
+          {(!hasRecoveryQuestion || showRecoverySetup) && (
+            <section className="recovery-setup card" aria-labelledby="recovery-setup-title">
+              <div className="recovery-setup-heading">
+                <div>
+                  <span className="eyebrow">ACCOUNT RECOVERY</span>
+                  <h2 id="recovery-setup-title">Add a recovery question</h2>
+                  <p>
+                    Existing accounts can keep using email reset until this is set up. Choose an
+                    answer others cannot easily guess.
+                  </p>
+                </div>
+
+                {!showRecoverySetup && (
+                  <button
+                    className="button button-secondary"
+                    onClick={() => {
+                      setShowRecoverySetup(true);
+                      setRecoveryError('');
+                    }}
+                    type="button"
+                  >
+                    Set up recovery
+                  </button>
+                )}
+              </div>
+
+              {showRecoverySetup && (
+                <form className="recovery-setup-form" onSubmit={handleRecoverySetup}>
+                  <label className="field" htmlFor="account-recovery-question">
+                    <span>Your recovery question</span>
+                    <input
+                      autoComplete="off"
+                      id="account-recovery-question"
+                      maxLength={160}
+                      minLength={8}
+                      onChange={(event) => setRecoveryQuestion(event.target.value)}
+                      placeholder="Create a question only you can answer"
+                      required
+                      value={recoveryQuestion}
+                    />
+                  </label>
+
+                  <label className="field" htmlFor="account-recovery-answer">
+                    <span>Your private answer</span>
+                    <input
+                      autoComplete="off"
+                      id="account-recovery-answer"
+                      maxLength={128}
+                      minLength={8}
+                      onChange={(event) => setRecoveryAnswer(event.target.value)}
+                      placeholder="Use a private, memorable phrase"
+                      required
+                      type="password"
+                      value={recoveryAnswer}
+                    />
+                  </label>
+
+                  <label className="field" htmlFor="account-current-password">
+                    <span>Current password</span>
+                    <input
+                      autoComplete="current-password"
+                      id="account-current-password"
+                      onChange={(event) => setCurrentPassword(event.target.value)}
+                      required
+                      type="password"
+                      value={currentPassword}
+                    />
+                  </label>
+
+                  {recoveryError && (
+                    <p className="form-error" role="alert">{recoveryError}</p>
+                  )}
+
+                  <div className="recovery-setup-actions">
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setShowRecoverySetup(false)}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+
+                    <button
+                      className="button button-primary"
+                      disabled={savingRecovery}
+                      type="submit"
+                    >
+                      {savingRecovery ? 'Saving…' : 'Save recovery question'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
+
+          {recoverySuccess && (
+            <p className="form-success recovery-success" role="status">
+              {recoverySuccess}
+            </p>
+          )}
+
+          <div className="studio-grid">
+            <section className="card composer-card" aria-labelledby="composer-title">
+              <div className="card-heading">
+                <div>
+                  <span className="eyebrow">CREATE SOMETHING NEW</span>
+                  <h2 id="composer-title">Start with an idea</h2>
+                </div>
+
+                <span className="preview-badge">
+                  <span className="status-dot" />
+                  MVP PREVIEW
+                </span>
+              </div>
+
+              <div className="creation-tabs" role="group" aria-label="Choose what to create">
+                {generationKinds.map(({ id, label, description, Icon }) => (
+                  <button
+                    aria-pressed={kind === id}
+                    className={`creation-tab${kind === id ? ' selected' : ''}`}
+                    key={id}
+                    onClick={() => chooseKind(id)}
+                    type="button"
+                  >
+                    <span className="tab-icon">
+                      <Icon aria-hidden="true" size={19} />
+                    </span>
+
+                    <span className="tab-copy">
+                      <strong>{label}</strong>
+                      <small>{description}</small>
+                    </span>
+
+                    {kind === id && (
+                      <span className="tab-check">
+                        <CheckCircle2 size={16} />
+                      </span>
+                    )}
+                  </button>
+                ))}
+
+                <button
+                  aria-expanded={showPremium}
+                  className="creation-tab"
+                  onClick={() => setShowPremium((open) => !open)}
+                  type="button"
+                >
+                  <span className="tab-icon">
+                    <Video aria-hidden="true" size={19} />
+                  </span>
+
+                  <span className="tab-copy">
+                    <strong>Video ★</strong>
+                    <small>Premium · Coming soon</small>
+                  </span>
+                </button>
+              </div>
+
+              {showPremium && (
+                <p className="form-success" role="status">
+                  Coming soon! Video generation is a premium feature.
+                </p>
+              )}
+
+              <form className="composer-form" onSubmit={handleGenerate}>
+                <label className="field prompt-field" htmlFor="creation-prompt">
+                  <span className="prompt-label-row">
+                    <span>{promptLabels[kind]}</span>
+                    <span className="optional-label">Be as specific as you like</span>
+                  </span>
+
+                  <textarea
+                    id="creation-prompt"
+                    onChange={(event) => setPrompt(event.target.value)}
+                    placeholder={promptPlaceholders[kind]}
+                    required
+                    rows={6}
+                    value={prompt}
+                  />
+                </label>
+
+                {kind === 'speech' && (
+                  <>
+                    <label className="field language-field" htmlFor="creation-language">
+                      <span>Voice language</span>
+                      <select
+                        id="creation-language"
+                        onChange={(event) => setLanguage(event.target.value)}
+                        value={language}
+                      >
+                        <option value="en-NG">Nigerian English · experimental</option>
+                        <option value="pcm">Nigerian Pidgin · not supported by baseline</option>
+                        <option value="yo">Yorùbá · not yet supported</option>
+                        <option value="ig">Igbo · not yet supported</option>
+                        <option value="ha">Hausa · not yet supported</option>
+                        <option value="en">English</option>
+                      </select>
+                    </label>
+
+                    <label className="field language-field" htmlFor="creation-voice">
+                      <span>Voice</span>
+                      <select
+                        id="creation-voice"
+                        onChange={(event) => setVoice(event.target.value)}
+                        value={voice}
+                      >
+                        <option value="en-NG-EzinneNeural">Female — Ezinne</option>
+                        <option value="en-NG-AbeoNeural">Male — Abeo</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+
+                <div className="composer-actions">
+                  <span className="quality-note">
+                    <Sparkles aria-hidden="true" size={15} />
+                    Model capabilities vary by language.
+                  </span>
+
+                  <button
+                    className="button button-primary generate-button"
+                    disabled={busy}
+                    type="submit"
+                  >
+                    {busy ? (
+                      <span className="button-spinner" aria-hidden="true" />
+                    ) : (
+                      <Wand2 aria-hidden="true" size={17} />
+                    )}
+
+                    <span>{busy ? 'Creating…' : 'Generate'}</span>
+
+                    {!busy && <ArrowRight aria-hidden="true" size={16} />}
+                  </button>
+                </div>
+              </form>
+
+              {error && (
+                <p className="form-error workspace-error" role="alert">
+                  {error}
+                </p>
+              )}
+
+              {result && (
+                <section className="result-panel" aria-live="polite">
+                  <div className="result-heading">
+                    <span className="result-icon">
+                      <CheckCircle2 aria-hidden="true" size={17} />
+                    </span>
+
+                    <div>
+                      <strong>Your creation is ready</strong>
+
+                      <small>
+                        {result.status === 'demo'
+                            ? 'Sample output'
+                            : result.media_url
+                              ? (resultImage ? 'Generated image' : 'Generated audio')
+                              : 'AI-generated draft'}
+                      </small>
+                    </div>
+                  </div>
+
+                  {result.text && <FormattedText text={result.text} />}
+
+                  {result.message && <p className="result-text">{result.message}</p>}
+
+                  {result.media_url &&
+                    (resultImage ? (
+                      <img
+                        alt="Generated result"
+                        className="generated-image"
+                        src={mediaUrl(result.media_url)}
+                      />
+                    ) : (
+                      <audio
+                        className="generated-audio"
+                        controls
+                        src={mediaUrl(result.media_url)}
+                      />
+                    ))}
+                </section>
+              )}
+            </section>
+
+            <aside className="right-rail">
+              <section className="idea-card">
+                <div className="idea-decoration" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+
+                <span className="idea-icon">
+                  <Sparkles aria-hidden="true" size={18} />
+                </span>
+
+                <span className="eyebrow eyebrow-on-dark">A NOTE FOR CREATORS</span>
+                <h2>Your voice is the starting point.</h2>
+
+                <p>
+                  Use AI as a creative partner. Review every result, then make it unmistakably yours.
+                </p>
+
+                <span className="idea-footer">
+                  CREATE WITH INTENTION <ArrowRight aria-hidden="true" size={15} />
+                </span>
+              </section>
+
+              <section className="card recent-card" id="recent" aria-labelledby="recent-title">
+                <div className="recent-heading">
+                  <div>
+                    <span className="eyebrow">PICK UP WHERE YOU LEFT OFF</span>
+                    <h2 id="recent-title">Recent creations</h2>
+                  </div>
+
+                  <span className="recent-count">{history.length}</span>
+                </div>
+
+                {history.length === 0 ? (
+                  <div className="empty-history">
+                    <span className="empty-history-icon">
+                      <History aria-hidden="true" size={20} />
+                    </span>
+
+                    <strong>Your ideas will live here</strong>
+                    <p>Your latest creations will appear here when you start generating.</p>
+
+                    <a href="#studio">
+                      Start creating <ArrowRight aria-hidden="true" size={14} />
+                    </a>
+                  </div>
+                ) : (
+                  <ul className="history-list">
+                    {history.slice(0, 5).map((item) => (
+                      <li className="history-item" key={item.id}>
+                        <span className="history-kind-icon">
+                          {item.kind === 'speech' ? (
+                            <Mic aria-hidden="true" size={17} />
+                          ) : item.kind === 'image' ? (
+                            <Image aria-hidden="true" size={17} />
+                          ) : (
+                            <Sparkles aria-hidden="true" size={17} />
+                          )}
+                        </span>
+
+                        <span className="history-copy">
+                          <strong>{item.prompt}</strong>
+                          <small>
+                            {item.kind} <span>·</span> {formatDate(item.created_at)}
+                          </small>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </aside>
+          </div>
+
+          <footer className="studio-footer">
+            <span>AfriVoiceAI</span>
+            <span>Early MVP · Review AI outputs before publishing.</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(readStoredUser);
+
+  function handleSignOut() {
+    localStorage.removeItem('av_token');
+    localStorage.removeItem('av_user');
+    setUser(null);
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={setUser} />;
+  }
+
+  return <Studio onSignOut={handleSignOut} user={user} />;
+}
+</file>
+
+<file path="README.md">
+# AfriVoiceAI
+
+AfriVoiceAI is an early-stage creative workspace for African creators. It combines a React/Vite web app, a FastAPI API, MongoDB Atlas persistence, and replaceable text, speech, image, and transcription adapters.
+
+> **Status:** MVP, not production-certified. Text, speech, image, and transcription default to demo behavior. Hosted text supports direct Google Gemini API and optional Vercel AI Gateway modes; the Render blueprint selects Gemini, which requires a Google AI Studio API key. The production API and Vercel frontend have been deployed; the Vercel site currently requires team login.
+
+## What is implemented
+
+| Area | Current implementation |
+| --- | --- |
+| Web client | React, TypeScript, Vite; registration/sign-in, creator workspace, generation form, recent history and monthly usage display |
+| API | FastAPI; health check, authentication, generations, usage, feedback and consent endpoints |
+| Persistence | MongoDB collections for users, generations and feedback; unique email and history indexes |
+| Authentication | Email/password, Argon2 password hashing, JWT bearer tokens, and user-defined recovery questions with hashed answers; email reset remains available for accounts not yet enrolled |
+| Usage limit | Monthly per-user generation counter, default 30 |
+| Text | Demo by default; optional Ollama local adapter; direct Google Gemini and optional Vercel AI Gateway adapters |
+| Speech | Frontend reports that voice generation is in progress; optional Kokoro adapter is not surfaced in the UI yet |
+| Transcription | Demo by default; optional Whisper adapter |
+| Images | Frontend reports that image generation is in progress; optional FLUX.1-schnell adapter is not surfaced in the UI yet |
+| Uploads | Local `uploads` directory mounted at `/media`; not durable production object storage |
+
+Language names in the UI express product intent, not validated model capability. Nigerian English, Pidgin, Yorùbá, Igbo and Hausa require native-speaker evaluation before they can be advertised as supported.
+
+## Architecture
+
+```text
+React/Vite browser
+        │ HTTPS (VITE_API_URL, bearer token)
+        ▼
+FastAPI on Render ───── MongoDB Atlas
+        │
+        ├── Text: demo / Ollama / Google Gemini / optional AI Gateway
+        ├── Speech: demo / optional Kokoro
+        ├── Transcription: demo / optional Whisper
+        └── Images: demo / optional FLUX adapter
+```
+
+The browser never receives an AI provider key. The API owns model credentials and calls providers server-side.
+
+## Local development
+
+### Prerequisites
+
+- Docker Desktop with Docker Compose, or compatible Docker Engine and Compose.
+- A modern browser.
+- No local model installation is required for the default demo.
+
+### Start the MVP
+
+From the repository root:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Then open:
+
+- Frontend: <http://localhost:5173>
+- API health: <http://localhost:8000/health>
+- Interactive API docs: <http://localhost:8000/docs>
+
+The default `.env.example` is intended for Docker Compose. Change `JWT_SECRET` before using real accounts. Keep `.env` private; it is ignored by Git.
+
+### Model modes and local storage
+
+`docker compose up` starts demo behavior; it does not download model weights. Keep this mode if local disk, memory, or GPU is limited.
+
+| Mode | Configuration | Local model storage |
+| --- | --- | --- |
+| Demo | `AI_MODE=demo` | None |
+| Google Gemini free tier | `AI_MODE=gemini`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite` | None; free-tier quotas apply |
+| Vercel AI Gateway | `AI_MODE=gateway`, `AI_GATEWAY_API_KEY`, `AI_GATEWAY_MODEL` | None; account verification or paid usage may apply |
+| Local text | `AI_MODE=local`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Ollama weights are downloaded locally |
+
+For a no-card hosted option, create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey), keep it server-side as `GOOGLE_GENERATIVE_AI_API_KEY`, and set `AI_MODE=gemini`. The current `gemini-3.5-flash-lite` free tier has usage limits; Google states free-tier content may be used to improve its products. Do not send sensitive or customer-confidential content through that tier. The provider may require project verification depending on region or account.
+
+The optional Vercel AI Gateway adapter requires a Gateway key and an accessible model. Do not paste provider keys into chat, frontend variables, source files, or Git.
+
+The direct-provider AI SDK example can be run locally after adding a Google API key to `frontend/.env.local`:
+
+```powershell
+Push-Location frontend
+npm run gemini:example
+Pop-Location
+```
+
+For local Ollama testing, use the optional Compose profile:
+
+```powershell
+docker compose --profile local-ai up --build
+docker compose exec ollama ollama pull llama3.2:3b
+```
+
+Set `AI_MODE=local` in `.env` and restart the API to use the downloaded model. **The model pull uses local disk space**; check the current model size and available storage before downloading. Ollama data persists in the `ollama_data` Docker volume.
+
+### Optional speech, image and transcription adapters
+
+These are not part of the default backend requirements and may require large downloads, native system packages, or a suitable GPU:
+
+- Speech: `backend/requirements-audio.txt`; set `TTS_PROVIDER=kokoro`. The current adapter only accepts `en` and `en-NG`.
+- Transcription: `backend/requirements-audio.txt`; set `ASR_PROVIDER=whisper` and choose `WHISPER_MODEL`.
+- Images: `backend/requirements-image.txt`; set `IMAGE_PROVIDER=flux`. The current FLUX adapter expects CUDA and is not suitable for the deployed free CPU service.
+
+Ask before installing optional dependencies or downloading weights on a resource-limited computer. No African-language speech or transcription quality is claimed without evaluation.
+
+## Configuration
+
+The backend reads environment variables using `backend/app/core/config.py`. `.env.example` documents the local defaults.
+
+| Variable | Purpose | Default / notes |
+| --- | --- | --- |
+| `ENVIRONMENT` | Deployment environment label | `development` |
+| `API_PREFIX` | Versioned API prefix | `/api/v1` |
+| `MONGODB_URL` | Mongo connection string | Compose uses `mongodb://mongo:27017`; keep production value secret |
+| `MONGODB_DATABASE` | Database name | `afrivoice` |
+| `JWT_SECRET` | Signs access tokens | Replace the development placeholder; never expose or commit |
+| `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Token lifetime | `1440` |
+| `FRONTEND_URL` | Frontend base URL used in password reset links | `http://localhost:5173` locally |
+| `SMTP_HOST`, `SMTP_PORT` | SMTP server for legacy password reset email | Host required; port defaults to `587` with STARTTLS |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login | Set both or leave both empty |
+| `SMTP_FROM_EMAIL` | Sender address for email reset fallback | Required to enable email reset |
+| `CORS_ORIGINS` | Comma-separated exact browser origins | `http://localhost:5173` locally |
+| `AI_MODE` | Text mode: `demo`, `local`, `gateway` or `gemini` | `demo` locally; Render blueprint uses `gemini` |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Server-side Google AI Studio credential | Required for Gemini mode |
+| `GEMINI_MODEL` | Gemini API model ID | `gemini-3.5-flash-lite` |
+| `AI_GATEWAY_API_KEY` | Server-side AI Gateway credential | Required only for Gateway mode |
+| `AI_GATEWAY_MODEL` | Exact current Gateway model ID | Required only for Gateway mode |
+| `OLLAMA_BASE_URL` | Ollama API URL | `http://ollama:11434` in Compose |
+| `OLLAMA_MODEL` | Local Ollama model tag | `llama3.2:3b` |
+| `TTS_PROVIDER` | Speech adapter | `demo` or optional `kokoro` |
+| `ASR_PROVIDER` | Transcription adapter | `demo` or optional `whisper` |
+| `WHISPER_MODEL` | Whisper model size/tag | `base` |
+| `IMAGE_PROVIDER` | Image adapter | `demo` or optional `flux` |
+| `MONTHLY_GENERATION_LIMIT` | Monthly generation allowance | `30` |
+| `MAX_UPLOAD_MB` | Maximum audio upload size | `15` |
+| `VITE_API_URL` | Frontend API base URL, build-time | `http://localhost:8000/api/v1` for local development |
+
+## API endpoints
+
+Except for health and authentication, endpoints require `Authorization: Bearer <access_token>`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | API and MongoDB connectivity |
+| `GET` | `/` | API name and docs link |
+| `POST` | `/api/v1/auth/register` | Create account with a recovery question and return a JWT |
+| `POST` | `/api/v1/auth/login` | Authenticate and return a JWT |
+| `PUT` | `/api/v1/auth/recovery-question` | Set or update the signed-in user's recovery question |
+| `POST` | `/api/v1/auth/recovery-question` | Retrieve the question for password recovery |
+| `POST` | `/api/v1/auth/reset-password-question` | Reset a password after answering its recovery question |
+| `POST` | `/api/v1/auth/forgot-password` | Email a one-hour, single-use reset link for accounts without a recovery question |
+| `POST` | `/api/v1/auth/reset-password` | Set a new password using a valid reset token |
+| `POST` | `/api/v1/generations` | Generate `text`, `speech` or `image`; persist the result |
+| `GET` | `/api/v1/generations` | Return the user's latest 50 generations |
+| `GET` | `/api/v1/generations/usage` | Return monthly usage and limit |
+| `POST` | `/api/v1/generations/transcribe` | Upload an audio file for transcription |
+| `POST` | `/api/v1/feedback` | Submit a rating and optional comment |
+| `PUT` | `/api/v1/consent` | Update consent preference fields |
+
+## Current deployment
+
+- **API:** Render web service `afrivoice-api`, rooted at `backend`, pinned to Python `3.11.14`; current health check reports MongoDB connected.
+- **Frontend:** Render site `afrivoice-ai-9mzt.onrender.com`, rooted at `frontend`, Vite build; `VITE_API_URL` points to the Render API.
+- **Production frontend origin:** `https://afrivoice-ai-9mzt.onrender.com`
+- **CORS:** Render `CORS_ORIGINS` must include the exact frontend origin (`https://afrivoice-ai-9mzt.onrender.com`) and any deliberate local/preview origins. The blueprint also retains the prior Vercel origins.
+- **Prior Vercel site:** Deployment Protection is enabled; visitors must be authorized team members.
+- **Render free instance:** May spin down during inactivity, causing cold-start delays.
+
+For MongoDB Atlas, allow only the backend's current Render outbound ranges and any developer workstation IPs that need access. Render ranges are region-specific and may change; verify them in the Render service's **Connect → Outbound** panel. Do not leave `0.0.0.0/0` enabled after temporary testing.
+
+## Deploy and operate
+
+### Render API
+
+The repository includes `render.yaml` and `.python-version`. The service uses:
+
+```text
+Root directory: backend
+Build command: pip install -r requirements.txt
+Start command: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```
+
+Configure `MONGODB_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `GOOGLE_GENERATIVE_AI_API_KEY` in Render's environment settings. Email reset is a fallback for accounts that have not enrolled in question recovery; configure `SMTP_HOST`, `SMTP_FROM_EMAIL`, and (when required by the mail provider) both `SMTP_USERNAME` and `SMTP_PASSWORD`. Render Free services block outbound ports 25, 465 and 587, so use a provider-supported alternate port such as 2525 or a paid service plan for SMTP. The blueprint sets the production frontend URL and default SMTP port. The Render blueprint sets `AI_MODE=gemini` and `GEMINI_MODEL=gemini-3.5-flash-lite`. Keep provider credentials on the server.
+
+Recovery questions are not as strong as verified email or MFA. Encourage a private, non-guessable answer; answers are normalized and stored as password hashes, and repeated wrong answers trigger a temporary cooldown. Existing users can enroll from the workspace after signing in. New registrations must set a recovery question and answer.
+
+### Frontend
+
+Configure the frontend service with project root `frontend`, a Vite build, and set:
+
+```text
+VITE_API_URL=https://afrivoice-api.onrender.com/api/v1
+```
+
+`VITE_API_URL` is embedded during the Vite build. Redeploy the frontend after changing it. In the Render API service's environment settings, make sure `CORS_ORIGINS` includes the frontend's exact origin (no trailing slash), then redeploy the API. The Render blueprint includes the current frontend origin; existing services may need their environment value updated in the dashboard.
+
+## Security, privacy and limitations
+
+- Never commit `.env`, database connection strings, JWT secrets, or model-provider keys.
+- Do not use wildcard CORS for a credentialed API; allow exact origins.
+- The current consent schema stores separate platform-use, evaluation and model-training booleans. A complete consent UI, withdrawal flow, retention policy and account deletion are not yet implemented.
+- Generation quota is an MVP counter, not a billing system or abuse-prevention rate limiter.
+- The browser stores JWTs in `localStorage`; review the authentication design before a public launch.
+- Media currently uses local disk and may be lost on redeploy/restart. Use private object storage and signed access for production.
+- Admin tools, moderation, payment flows, email verification, background jobs, observability and comprehensive tests are not implemented.
+- Do not accept community voice contributions until explicit consent, retention, withdrawal, access control and deletion are implemented.
+- Model and dataset licensing, provider data retention, and supported-language claims must be reviewed before commercial use.
+
+See [docs/PRD.md](docs/PRD.md) for product goals, user requirements, acceptance criteria, privacy requirements and the roadmap. [docs/PRODUCT_NOTES.md](docs/PRODUCT_NOTES.md) summarizes current boundaries.
+
+## Model and dependency references
+
+- [Vercel AI Gateway models](https://ai-gateway.vercel.sh/v1/models) and [Gateway API docs](https://vercel.com/docs/ai-gateway)
+- [Google AI Studio API keys](https://aistudio.google.com/apikey), [Gemini models](https://aistudio.google.com/docs/models), and [Gemini pricing and data-use terms](https://aistudio.google.com/docs/pricing)
+- [Ollama API](https://github.com/ollama/ollama/blob/main/docs/api.md)
+- [Kokoro-82M model card](https://huggingface.co/hexgrad/Kokoro-82M)
+- [Whisper repository](https://github.com/openai/whisper)
+- [FLUX.1-schnell model card](https://huggingface.co/black-forest-labs/FLUX.1-schnell)
+
+Review model weights, code, voice assets, datasets and dependency licenses separately. A model license does not demonstrate language quality, dataset consent, or commercial suitability.
+</file>
+
+<file path="render.yaml">
+services:
+  - type: web
+    name: afrivoice-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PYTHON_VERSION
+        value: 3.11.14
+      - key: MONGODB_URL
+        sync: false
+      - key: MONGODB_DATABASE
+        value: afrivoice
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        value: https://afri-voice-ai.vercel.app
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: CORS_ORIGINS
+        value: "https://afrivoice-ai-9mzt.onrender.com,https://afri-voice-ai.vercel.app,http://localhost:5173,https://afri-voice-fv1ozwxl0-afri-voice-ai.vercel.app,https://afri-voice-acxo2w7xm-afri-voice-ai.vercel.app"
+      - key: AI_MODE
+        value: gemini
+      - key: GOOGLE_GENERATIVE_AI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: MONTHLY_GENERATION_LIMIT
+        value: "30"
+</file>
+
+</files>

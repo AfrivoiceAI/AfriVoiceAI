@@ -14,7 +14,7 @@ AfriVoiceAI is an early-stage creative workspace for African creators. It combin
 | Authentication | Email/password, Argon2 password hashing, JWT bearer tokens, and user-defined recovery questions with hashed answers; email reset remains available for accounts not yet enrolled |
 | Usage limit | Monthly per-user generation counter, default 30 |
 | Text | Demo by default; optional Ollama local adapter; direct Google Gemini and optional Vercel AI Gateway adapters |
-| Speech | Frontend reports that voice generation is in progress; optional Kokoro adapter is not surfaced in the UI yet |
+| Speech | Edge TTS adapter is available with a configured voice; Kokoro is an optional, resource-intensive local model |
 | Transcription | Demo by default; optional Whisper adapter |
 | Images | Frontend reports that image generation is in progress; optional FLUX.1-schnell adapter is not surfaced in the UI yet |
 | Uploads | Local `uploads` directory mounted at `/media`; not durable production object storage |
@@ -30,7 +30,7 @@ React/Vite browser
 FastAPI on Render ───── MongoDB Atlas
         │
         ├── Text: demo / Ollama / Google Gemini / optional AI Gateway
-        ├── Speech: demo / optional Kokoro
+        ├── Speech: demo / Edge TTS / optional Kokoro
         ├── Transcription: demo / optional Whisper
         └── Images: demo / optional FLUX adapter
 ```
@@ -96,9 +96,9 @@ Set `AI_MODE=local` in `.env` and restart the API to use the downloaded model. *
 
 ### Optional speech, image and transcription adapters
 
-These are not part of the default backend requirements and may require large downloads, native system packages, or a suitable GPU:
+These optional adapters may require large downloads, native system packages, or a suitable GPU:
 
-- Speech: `backend/requirements-audio.txt`; set `TTS_PROVIDER=kokoro`. The current adapter only accepts `en` and `en-NG`.
+- Speech: `edge-tts` is included in the standard backend requirements and makes speech requests to Microsoft's online Edge TTS service; set `TTS_PROVIDER=edge`. Its default voice is `en-NG-EzinneNeural`. This avoids loading Kokoro model weights into the Render instance. Edge TTS requires outbound network access and should not be treated as a guaranteed or officially supported API. To use the optional local Kokoro model instead, install `backend/requirements-audio.txt` and set `TTS_PROVIDER=kokoro`.
 - Transcription: `backend/requirements-audio.txt`; set `ASR_PROVIDER=whisper` and choose `WHISPER_MODEL`.
 - Images: `backend/requirements-image.txt`; set `IMAGE_PROVIDER=flux`. The current FLUX adapter expects CUDA and is not suitable for the deployed free CPU service.
 
@@ -117,11 +117,11 @@ The backend reads environment variables using `backend/app/core/config.py`. `.en
 | `JWT_SECRET` | Signs access tokens | Replace the development placeholder; never expose or commit |
 | `JWT_ALGORITHM` | JWT signing algorithm | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Token lifetime | `1440` |
-| `FRONTEND_URL` | Frontend base URL used in password reset links | `http://localhost:5173` locally |
+| `FRONTEND_URL` | Frontend base URL used in password reset links | `http://localhost:5173`,`https://afri-voice-ai.vercel.app/` |
 | `SMTP_HOST`, `SMTP_PORT` | SMTP server for legacy password reset email | Host required; port defaults to `587` with STARTTLS |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login | Set both or leave both empty |
 | `SMTP_FROM_EMAIL` | Sender address for email reset fallback | Required to enable email reset |
-| `CORS_ORIGINS` | Comma-separated exact browser origins | `http://localhost:5173` locally |
+| `CORS_ORIGINS` | Comma-separated exact browser origins | `http://localhost:5173`, `https://afri-voice-ai.vercel.app/` |
 | `AI_MODE` | Text mode: `demo`, `local`, `gateway` or `gemini` | `demo` locally; Render blueprint uses `gemini` |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | Server-side Google AI Studio credential | Required for Gemini mode |
 | `GEMINI_MODEL` | Gemini API model ID | `gemini-3.5-flash-lite` |
@@ -129,7 +129,8 @@ The backend reads environment variables using `backend/app/core/config.py`. `.en
 | `AI_GATEWAY_MODEL` | Exact current Gateway model ID | Required only for Gateway mode |
 | `OLLAMA_BASE_URL` | Ollama API URL | `http://ollama:11434` in Compose |
 | `OLLAMA_MODEL` | Local Ollama model tag | `llama3.2:3b` |
-| `TTS_PROVIDER` | Speech adapter | `demo` or optional `kokoro` |
+| `TTS_PROVIDER` | Speech adapter | `demo`, `edge` or optional `kokoro`; Render blueprint selects `edge` |
+| `EDGE_TTS_VOICE` | Voice used by the Edge TTS adapter | `en-NG-EzinneNeural` |
 | `ASR_PROVIDER` | Transcription adapter | `demo` or optional `whisper` |
 | `WHISPER_MODEL` | Whisper model size/tag | `base` |
 | `IMAGE_PROVIDER` | Image adapter | `demo` or optional `flux` |
@@ -161,7 +162,7 @@ Except for health and authentication, endpoints require `Authorization: Bearer <
 
 ## Current deployment
 
-- **API:** Render web service `afrivoice-api`, rooted at `backend`, pinned to Python `3.11.14`; current health check reports MongoDB connected.
+- **API:** Render web service `afrivoice-api2` (as shown in the Render dashboard), rooted at `backend`, pinned to Python `3.11.14`; the repository blueprint currently names its service `afrivoice-api`.
 - **Frontend:** Render site `afrivoice-ai-9mzt.onrender.com`, rooted at `frontend`, Vite build; `VITE_API_URL` points to the Render API.
 - **Production frontend origin:** `https://afrivoice-ai-9mzt.onrender.com`
 - **CORS:** Render `CORS_ORIGINS` must include the exact frontend origin (`https://afrivoice-ai-9mzt.onrender.com`) and any deliberate local/preview origins. The blueprint also retains the prior Vercel origins.
@@ -178,11 +179,11 @@ The repository includes `render.yaml` and `.python-version`. The service uses:
 
 ```text
 Root directory: backend
-Build command: pip install -r requirements.txt
+Build command: pip install -r requirements.txt && if [ "$TTS_PROVIDER" = "kokoro" ] || [ "$ASR_PROVIDER" = "whisper" ]; then pip install -r requirements-audio.txt; fi
 Start command: uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-Configure `MONGODB_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `GOOGLE_GENERATIVE_AI_API_KEY` in Render's environment settings. Email reset is a fallback for accounts that have not enrolled in question recovery; configure `SMTP_HOST`, `SMTP_FROM_EMAIL`, and (when required by the mail provider) both `SMTP_USERNAME` and `SMTP_PASSWORD`. Render Free services block outbound ports 25, 465 and 587, so use a provider-supported alternate port such as 2525 or a paid service plan for SMTP. The blueprint sets the production frontend URL and default SMTP port. The Render blueprint sets `AI_MODE=gemini` and `GEMINI_MODEL=gemini-3.5-flash-lite`. Keep provider credentials on the server.
+Configure `MONGODB_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `GOOGLE_GENERATIVE_AI_API_KEY` in Render's environment settings. The blueprint selects `TTS_PROVIDER=edge` and `EDGE_TTS_VOICE=en-NG-EzinneNeural`; `edge-tts` is already installed by `requirements.txt`, so no large audio-model dependency is needed for this provider. Since the dashboard service is named `afrivoice-api2` but the repository blueprint names its service `afrivoice-api`, set these two variables in the existing `afrivoice-api2` service's **Environment** settings and redeploy; do not assume a blueprint sync will target that existing service. Use `TTS_PROVIDER=kokoro` or `ASR_PROVIDER=whisper` only when you intend to install the optional audio dependencies. Email reset is a fallback for accounts that have not enrolled in question recovery; configure `SMTP_HOST`, `SMTP_FROM_EMAIL`, and (when required by the mail provider) both `SMTP_USERNAME` and `SMTP_PASSWORD`. Render Free services block outbound ports 25, 465 and 587, so use a provider-supported alternate port such as 2525 or a paid service plan for SMTP. The blueprint sets the production frontend URL and default SMTP port, along with `AI_MODE=gemini` and `GEMINI_MODEL=gemini-3.5-flash-lite`. Keep provider credentials on the server. Installing the optional audio packages can substantially increase build size and may exceed free-service resource limits.
 
 Recovery questions are not as strong as verified email or MFA. Encourage a private, non-guessable answer; answers are normalized and stored as password hashes, and repeated wrong answers trigger a temporary cooldown. Existing users can enroll from the workspace after signing in. New registrations must set a recovery question and answer.
 

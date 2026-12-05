@@ -80,7 +80,7 @@ Personas are hypotheses to validate through interviews and usability sessions, n
 | Speech | Demo by default; optional Kokoro adapter, restricted by code to English locale tags |
 | Transcription | Demo by default; optional Whisper adapter |
 | Images | Demo by default; optional FLUX.1-schnell adapter requiring CUDA |
-| Usage | Default monthly limit of 20; counter is an MVP quota, not billing or robust rate limiting |
+| Usage | Default monthly limit of 30; counter is an MVP quota, not billing or robust rate limiting |
 | Media | Local `uploads` directory; not durable production storage |
 | Deployment | Vercel frontend and Render API; MongoDB Atlas |
 | Access control | Vercel Deployment Protection currently requires authorized team access |
