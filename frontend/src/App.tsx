@@ -1,7 +1,10 @@
+
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  Download,
+  ExternalLink,
   History,
   Image,
   LayoutDashboard,
@@ -215,6 +218,43 @@ function mediaUrl(path: string): string {
     .replace(/\/api\/v1$/, '');
 
   return `${apiBase}${path}`;
+}
+
+// NEW: Download generated images as files.
+async function downloadGeneratedImage(imagePath: string): Promise<void> {
+  let objectUrl: string | undefined;
+
+  try {
+    const response = await fetch(mediaUrl(imagePath));
+
+    if (!response.ok) {
+      throw new Error(`Image download failed (${response.status}).`);
+    }
+
+    const blob = await response.blob();
+    objectUrl = URL.createObjectURL(blob);
+
+    const extension =
+      blob.type.split('/')[1]?.split(';')[0]?.replace('jpeg', 'jpg') || 'jpg';
+
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = `afrivoice-${Date.now()}.${extension}`;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Unable to download image. Please try again.',
+    );
+  } finally {
+    if (objectUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 1000);
+    }
+  }
 }
 
 function BrandMark({ compact = false }: { compact?: boolean }) {
@@ -1186,11 +1226,34 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
 
                   {result.media_url &&
                     (resultImage ? (
-                      <img
-                        alt="Generated result"
-                        className="generated-image"
-                        src={mediaUrl(result.media_url)}
-                      />
+                      <div className="generated-image-container">
+                        <img
+                          alt="Generated result"
+                          className="generated-image"
+                          src={mediaUrl(result.media_url)}
+                        />
+
+                        <div className="generated-image-actions">
+                          <button
+                            className="button button-primary"
+                            onClick={() => downloadGeneratedImage(result.media_url!)}
+                            type="button"
+                          >
+                            <Download aria-hidden="true" size={17} />
+                            <span>Download image</span>
+                          </button>
+
+                          <a
+                            className="button button-secondary"
+                            href={mediaUrl(result.media_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <ExternalLink aria-hidden="true" size={17} />
+                            <span>Open full image</span>
+                          </a>
+                        </div>
+                      </div>
                     ) : (
                       <audio
                         className="generated-audio"
