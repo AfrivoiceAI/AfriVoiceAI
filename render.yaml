@@ -44,5 +44,13 @@ services:
         value: edge
       - key: EDGE_TTS_VOICE
         value: en-NG-EzinneNeural
+      - key: IMAGE_PROVIDER
+        value: cloudflare
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_IMAGE_MODEL
+        value: "@cf/black-forest-labs/flux-1-schnell"
       - key: MONTHLY_GENERATION_LIMIT
         value: "30"
