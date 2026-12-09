@@ -16,7 +16,7 @@ AfriVoiceAI is an early-stage creative workspace for African creators. It combin
 | Text | Demo by default; optional Ollama local adapter; direct Google Gemini and optional Vercel AI Gateway adapters |
 | Speech | Edge TTS adapter is available with a configured voice; Kokoro is an optional, resource-intensive local model |
 | Transcription | Demo by default; optional Whisper adapter |
-| Images | Frontend reports that image generation is in progress; optional FLUX.1-schnell adapter is not surfaced in the UI yet |
+| Images | Cloudflare Workers AI FLUX.1-schnell by default, with Pollinations as a fallback; image generation is not surfaced in the UI yet |
 | Uploads | Local `uploads` directory mounted at `/media`; not durable production object storage |
 
 Language names in the UI express product intent, not validated model capability. Nigerian English, Pidgin, Yorùbá, Igbo and Hausa require native-speaker evaluation before they can be advertised as supported.
@@ -32,7 +32,7 @@ FastAPI on Render ───── MongoDB Atlas
         ├── Text: demo / Ollama / Google Gemini / optional AI Gateway
         ├── Speech: demo / Edge TTS / optional Kokoro
         ├── Transcription: demo / optional Whisper
-        └── Images: demo / optional FLUX adapter
+        └── Images: Cloudflare Workers AI, with Pollinations fallback
 ```
 
 The browser never receives an AI provider key. The API owns model credentials and calls providers server-side.
@@ -100,7 +100,14 @@ These optional adapters may require large downloads, native system packages, or 
 
 - Speech: `edge-tts` is included in the standard backend requirements and makes speech requests to Microsoft's online Edge TTS service; set `TTS_PROVIDER=edge`. Its default voice is `en-NG-EzinneNeural`. This avoids loading Kokoro model weights into the Render instance. Edge TTS requires outbound network access and should not be treated as a guaranteed or officially supported API. To use the optional local Kokoro model instead, install `backend/requirements-audio.txt` and set `TTS_PROVIDER=kokoro`.
 - Transcription: `backend/requirements-audio.txt`; set `ASR_PROVIDER=whisper` and choose `WHISPER_MODEL`.
-- Images: `backend/requirements-image.txt`; set `IMAGE_PROVIDER=flux`. The current FLUX adapter expects CUDA and is not suitable for the deployed free CPU service.
+- Images: set `IMAGE_PROVIDER=cloudflare` (the default) and configure the Cloudflare variables below. Pollinations is used automatically if Cloudflare fails and does not require credentials:
+
+  ```dotenv
+  IMAGE_PROVIDER=cloudflare
+  CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
+  CLOUDFLARE_API_TOKEN=your-workers-ai-api-token
+  CLOUDFLARE_IMAGE_MODEL=@cf/black-forest-labs/flux-1-schnell
+  ```
 
 Ask before installing optional dependencies or downloading weights on a resource-limited computer. No African-language speech or transcription quality is claimed without evaluation.
 
@@ -133,7 +140,10 @@ The backend reads environment variables using `backend/app/core/config.py`. `.en
 | `EDGE_TTS_VOICE` | Voice used by the Edge TTS adapter | `en-NG-EzinneNeural` |
 | `ASR_PROVIDER` | Transcription adapter | `demo` or optional `whisper` |
 | `WHISPER_MODEL` | Whisper model size/tag | `base` |
-| `IMAGE_PROVIDER` | Image adapter | `demo` or optional `flux` |
+| `IMAGE_PROVIDER` | Image provider | `cloudflare` by default; `demo` disables hosted image generation. `pollinations` remains accepted as a legacy alias for the Cloudflare-first flow. |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account that has Workers AI enabled | Required for Cloudflare image generation |
+| `CLOUDFLARE_API_TOKEN` | Server-side Cloudflare API token authorized to run Workers AI | Required for Cloudflare image generation; keep private |
+| `CLOUDFLARE_IMAGE_MODEL` | Cloudflare Workers AI image model ID | `@cf/black-forest-labs/flux-1-schnell` |
 | `MONTHLY_GENERATION_LIMIT` | Monthly generation allowance | `30` |
 | `MAX_UPLOAD_MB` | Maximum audio upload size | `15` |
 | `VITE_API_URL` | Frontend API base URL, build-time | `http://localhost:8000/api/v1` for local development |
@@ -183,7 +193,7 @@ Build command: pip install -r requirements.txt && if [ "$TTS_PROVIDER" = "kokoro
 Start command: uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-Configure `MONGODB_URL`, `JWT_SECRET`, `CORS_ORIGINS` and `GOOGLE_GENERATIVE_AI_API_KEY` in Render's environment settings. The blueprint selects `TTS_PROVIDER=edge` and `EDGE_TTS_VOICE=en-NG-EzinneNeural`; `edge-tts` is already installed by `requirements.txt`, so no large audio-model dependency is needed for this provider. Since the dashboard service is named `afrivoice-api2` but the repository blueprint names its service `afrivoice-api`, set these two variables in the existing `afrivoice-api2` service's **Environment** settings and redeploy; do not assume a blueprint sync will target that existing service. Use `TTS_PROVIDER=kokoro` or `ASR_PROVIDER=whisper` only when you intend to install the optional audio dependencies. Email reset is a fallback for accounts that have not enrolled in question recovery; configure `SMTP_HOST`, `SMTP_FROM_EMAIL`, and (when required by the mail provider) both `SMTP_USERNAME` and `SMTP_PASSWORD`. Render Free services block outbound ports 25, 465 and 587, so use a provider-supported alternate port such as 2525 or a paid service plan for SMTP. The blueprint sets the production frontend URL and default SMTP port, along with `AI_MODE=gemini` and `GEMINI_MODEL=gemini-3.5-flash-lite`. Keep provider credentials on the server. Installing the optional audio packages can substantially increase build size and may exceed free-service resource limits.
+Configure `MONGODB_URL`, `JWT_SECRET`, `CORS_ORIGINS`, `GOOGLE_GENERATIVE_AI_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` in Render's environment settings. The blueprint sets `IMAGE_PROVIDER=cloudflare` and the default Cloudflare model; add the two Cloudflare credentials to the existing `afrivoice-api2` service if it is still the deployed service. The blueprint selects `TTS_PROVIDER=edge` and `EDGE_TTS_VOICE=en-NG-EzinneNeural`; `edge-tts` is already installed by `requirements.txt`, so no large audio-model dependency is needed for this provider. Since the dashboard service is named `afrivoice-api2` but the repository blueprint names its service `afrivoice-api`, set these two variables in the existing `afrivoice-api2` service's **Environment** settings and redeploy; do not assume a blueprint sync will target that existing service. Use `TTS_PROVIDER=kokoro` or `ASR_PROVIDER=whisper` only when you intend to install the optional audio dependencies. Email reset is a fallback for accounts that have not enrolled in question recovery; configure `SMTP_HOST`, `SMTP_FROM_EMAIL`, and (when required by the mail provider) both `SMTP_USERNAME` and `SMTP_PASSWORD`. Render Free services block outbound ports 25, 465 and 587, so use a provider-supported alternate port such as 2525 or a paid service plan for SMTP. The blueprint sets the production frontend URL and default SMTP port, along with `AI_MODE=gemini` and `GEMINI_MODEL=gemini-3.5-flash-lite`. Keep provider credentials on the server. Installing the optional audio packages can substantially increase build size and may exceed free-service resource limits.
 
 Recovery questions are not as strong as verified email or MFA. Encourage a private, non-guessable answer; answers are normalized and stored as password hashes, and repeated wrong answers trigger a temporary cooldown. Existing users can enroll from the workspace after signing in. New registrations must set a recovery question and answer.
 

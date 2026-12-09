@@ -56,9 +56,9 @@ class Settings(BaseSettings):
     groq_asr_model: str = "whisper-large-v3-turbo"
 
     # Image generation
-    image_provider: str = "pollinations"
+    image_provider: str = "cloudflare"
 
-    # Cloudflare Workers AI - Image fallback
+    # Cloudflare Workers AI - Primary image provider
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"

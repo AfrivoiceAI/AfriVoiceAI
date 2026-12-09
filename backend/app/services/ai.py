@@ -883,7 +883,7 @@ async def _pollinations_image_generate(
 
 
 # ============================================================
-# IMAGE GENERATION - CLOUDFLARE WORKERS AI (BACKUP)
+# IMAGE GENERATION - CLOUDFLARE WORKERS AI
 # ============================================================
 
 async def cloudflare_image_generate(
@@ -897,7 +897,7 @@ async def cloudflare_image_generate(
     if not account_id or not api_token:
         raise HTTPException(
             503,
-            "Cloudflare image backup is not configured.",
+            "Cloudflare image generation is not configured.",
         )
 
     full_prompt = build_african_image_prompt(prompt, region_hint)
@@ -924,14 +924,14 @@ async def cloudflare_image_generate(
         logger.warning("Cloudflare Workers AI timed out")
         raise HTTPException(
             504,
-            "Backup image generation timed out. Please try again.",
+            "Cloudflare image generation timed out. Please try again.",
         )
 
     except httpx.RequestError as exc:
         logger.warning("Unable to reach Cloudflare Workers AI: %s", exc)
         raise HTTPException(
             503,
-            "Backup image service is temporarily unreachable.",
+            "Cloudflare image service is temporarily unreachable.",
         )
 
     status_code = getattr(response, "status_code", 502)
@@ -951,7 +951,7 @@ async def cloudflare_image_generate(
         )
         raise HTTPException(
             429 if status_code == 429 else 503,
-            "Cloudflare image backup rejected the request.",
+            "Cloudflare image generation rejected the request.",
         )
 
     image_bytes: bytes | None = None
@@ -966,14 +966,14 @@ async def cloudflare_image_generate(
             logger.warning("Cloudflare returned invalid JSON")
             raise HTTPException(
                 502,
-                "Cloudflare image backup returned invalid JSON.",
+                "Cloudflare image generation returned invalid JSON.",
             )
 
         if not isinstance(payload, dict) or payload.get("success") is False:
             logger.warning("Cloudflare JSON error payload: %s", payload)
             raise HTTPException(
                 502,
-                "Cloudflare image backup failed to generate an image.",
+                "Cloudflare failed to generate an image.",
             )
 
         result = payload.get("result")
@@ -987,7 +987,7 @@ async def cloudflare_image_generate(
                 logger.warning("Cloudflare returned invalid base64 image data")
                 raise HTTPException(
                     502,
-                    "Cloudflare image backup returned corrupted image data.",
+                    "Cloudflare returned corrupted image data.",
                 )
             detected_format = _detect_image_format(image_bytes)
 
@@ -1000,7 +1000,7 @@ async def cloudflare_image_generate(
         )
         raise HTTPException(
             502,
-            "Cloudflare image backup returned an invalid image payload.",
+            "Cloudflare returned an invalid image payload.",
         )
 
     filename = f"{uuid.uuid4()}.{detected_format}"
@@ -1015,7 +1015,7 @@ async def cloudflare_image_generate(
 
     if not output_path.exists() or output_path.stat().st_size == 0:
         output_path.unlink(missing_ok=True)
-        raise HTTPException(502, "Cloudflare image backup produced an empty file.")
+        raise HTTPException(502, "Cloudflare produced an empty image file.")
 
     return {
         "status": "completed",
@@ -1026,11 +1026,10 @@ async def cloudflare_image_generate(
     }
 
 
-async def pollinations_image_generate(
+async def cloudflare_with_pollinations_fallback(
     prompt: str,
     region_hint: str | None = None,
 ):
-    # Cloudflare first, Pollinations as backup
     try:
         return await cloudflare_image_generate(prompt, region_hint)
     except HTTPException as exc:
@@ -1058,20 +1057,20 @@ async def image_generate(
 
     provider = settings.image_provider.lower()
 
-    if provider == "pollinations":
-        return await pollinations_image_generate(prompt, region_hint)
+    if provider in ("cloudflare", "pollinations"):
+        return await cloudflare_with_pollinations_fallback(prompt, region_hint)
 
     if provider == "demo":
         return {
             "status": "demo",
             "message": (
-                "Image demo mode. Set IMAGE_PROVIDER=pollinations."
+                "Image demo mode. Set IMAGE_PROVIDER=cloudflare."
             ),
         }
 
     raise HTTPException(
         503,
-        "Unsupported IMAGE_PROVIDER. Use demo or pollinations.",
+        "Unsupported IMAGE_PROVIDER. Use demo or cloudflare.",
     )
 
 
