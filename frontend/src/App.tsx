@@ -2,6 +2,9 @@ import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'r
 import {
   ArrowRight,
   CheckCircle2,
+  Download,
+  Eye,
+  EyeOff,
   History,
   Image,
   LayoutDashboard,
@@ -185,6 +188,62 @@ function readStoredUser(): User | null {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+}
+
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  autoComplete = 'off',
+  minLength,
+  maxLength,
+  placeholder,
+  required = false,
+  hint,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete?: string;
+  minLength?: number;
+  maxLength?: number;
+  placeholder?: string;
+  required?: boolean;
+  hint?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>{label}</label>
+      <span className="password-input-wrap">
+        <input
+          autoComplete={autoComplete}
+          id={id}
+          maxLength={maxLength}
+          minLength={minLength}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          required={required}
+          type={visible ? 'text' : 'password'}
+          value={value}
+        />
+        <button
+          aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          aria-pressed={visible}
+          className="password-toggle"
+          onClick={() => setVisible((current) => !current)}
+          title={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          type="button"
+        >
+          {visible ? <EyeOff aria-hidden="true" size={17} /> : <Eye aria-hidden="true" size={17} />}
+        </button>
+      </span>
+      {hint && <small className="field-hint">{hint}</small>}
+    </div>
+  );
 }
 
 function initials(name: string): string {
@@ -495,91 +554,74 @@ function AuthScreen({
                   />
                 </label>
 
-                <label className="field" htmlFor="recovery-answer">
-                  <span>Your private answer</span>
-                  <input
-                    autoComplete="off"
-                    id="recovery-answer"
-                    maxLength={128}
-                    minLength={8}
-                    onChange={(event) => setRecoveryAnswer(event.target.value)}
-                    placeholder="Use a private, memorable phrase"
-                    required
-                    type="password"
-                    value={recoveryAnswer}
-                  />
-                  <small className="field-hint">
-                    Avoid facts others could find or guess. Your answer is stored as a hash.
-                  </small>
-                </label>
+                <PasswordField
+                  autoComplete="off"
+                  id="recovery-answer"
+                  label="Your private answer"
+                  maxLength={128}
+                  minLength={8}
+                  onChange={setRecoveryAnswer}
+                  placeholder="Use a private, memorable phrase"
+                  required
+                  value={recoveryAnswer}
+                  hint="Avoid facts others could find or guess. Your answer is stored as a hash."
+                />
               </>
             )}
 
             {isRecoveringWithQuestion && (
               <>
                 <p className="recovery-question-prompt">{recoveryPrompt}</p>
-                <label className="field" htmlFor="recovery-answer">
-                  <span>Your private answer</span>
-                  <input
-                    autoComplete="off"
-                    id="recovery-answer"
-                    maxLength={128}
-                    minLength={8}
-                    onChange={(event) => setRecoveryAnswer(event.target.value)}
-                    required
-                    type="password"
-                    value={recoveryAnswer}
-                  />
-                </label>
+                <PasswordField
+                  autoComplete="off"
+                  id="recovery-answer"
+                  label="Your private answer"
+                  maxLength={128}
+                  minLength={8}
+                  onChange={setRecoveryAnswer}
+                  required
+                  value={recoveryAnswer}
+                />
               </>
             )}
 
             {showsPassword && (
-              <label className="field" htmlFor="password">
-                <span>{isResettingPassword ? 'New password' : 'Password'}</span>
-                <input
-                  autoComplete={isLoggingIn ? 'current-password' : 'new-password'}
-                  id="password"
-                  minLength={8}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="At least 8 characters"
-                  required
-                  type="password"
-                  value={password}
-                />
-              </label>
+              <PasswordField
+                autoComplete={isLoggingIn ? 'current-password' : 'new-password'}
+                id="password"
+                label={isResettingPassword ? 'New password' : 'Password'}
+                minLength={8}
+                onChange={setPassword}
+                placeholder="At least 8 characters"
+                required
+                value={password}
+              />
             )}
 
             {isResettingPassword && (
-              <label className="field" htmlFor="confirm-password">
-                <span>Confirm new password</span>
-                <input
-                  autoComplete="new-password"
-                  id="confirm-password"
-                  minLength={8}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Enter your new password again"
-                  required
-                  type="password"
-                  value={confirmPassword}
-                />
-              </label>
+              <PasswordField
+                autoComplete="new-password"
+                id="confirm-password"
+                label="Confirm new password"
+                minLength={8}
+                onChange={setConfirmPassword}
+                placeholder="Enter your new password again"
+                required
+                value={confirmPassword}
+              />
             )}
 
             {isRecoveringWithQuestion && (
-              <label className="field" htmlFor="confirm-password">
-                <span>Confirm new password</span>
-                <input
-                  autoComplete="new-password"
-                  id="confirm-password"
-                  minLength={8}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Enter your new password again"
-                  required
-                  type="password"
-                  value={confirmPassword}
-                />
-              </label>
+              <PasswordField
+                autoComplete="new-password"
+                id="confirm-password"
+                label="Confirm new password"
+                minLength={8}
+                onChange={setConfirmPassword}
+                placeholder="Enter your new password again"
+                required
+                value={confirmPassword}
+              />
             )}
 
             {isRequestingReset && (
@@ -680,6 +722,8 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [voice, setVoice] = useState('en-NG-EzinneNeural');
 
   const [result, setResult] = useState<GenerationOutput | null>(null);
+  const [downloadingMedia, setDownloadingMedia] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
   const [showPremium, setShowPremium] = useState(false);
   const [history, setHistory] = useState<Generation[]>([]);
   const [usage, setUsage] = useState<Usage>({ used: 0, limit: 30 });
@@ -728,6 +772,7 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     event.preventDefault();
     setBusy(true);
     setError('');
+    setDownloadError('');
     setResult(null);
 
     try {
@@ -787,6 +832,36 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
 
   const resultImage =
     result?.media_url && /\.(png|jpe?g|webp)$/i.test(result.media_url);
+
+  async function handleDownloadMedia() {
+    if (!result?.media_url) return;
+
+    setDownloadingMedia(true);
+    setDownloadError('');
+
+    try {
+      const response = await fetch(mediaUrl(result.media_url));
+      if (!response.ok) {
+        throw new Error(`Download failed (${response.status}). Please try again.`);
+      }
+
+      const blobUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      const filename = new URL(mediaUrl(result.media_url), window.location.origin)
+        .pathname.split('/').pop();
+
+      link.href = blobUrl;
+      link.download = filename || (resultImage ? 'afrivoice-image' : 'afrivoice-audio');
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (downloadFailure) {
+      setDownloadError(errorMessage(downloadFailure));
+    } finally {
+      setDownloadingMedia(false);
+    }
+  }
 
   function chooseKind(nextKind: CreationKind) {
     setKind(nextKind);
@@ -959,32 +1034,26 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                     />
                   </label>
 
-                  <label className="field" htmlFor="account-recovery-answer">
-                    <span>Your private answer</span>
-                    <input
-                      autoComplete="off"
-                      id="account-recovery-answer"
-                      maxLength={128}
-                      minLength={8}
-                      onChange={(event) => setRecoveryAnswer(event.target.value)}
-                      placeholder="Use a private, memorable phrase"
-                      required
-                      type="password"
-                      value={recoveryAnswer}
-                    />
-                  </label>
+                  <PasswordField
+                    autoComplete="off"
+                    id="account-recovery-answer"
+                    label="Your private answer"
+                    maxLength={128}
+                    minLength={8}
+                    onChange={setRecoveryAnswer}
+                    placeholder="Use a private, memorable phrase"
+                    required
+                    value={recoveryAnswer}
+                  />
 
-                  <label className="field" htmlFor="account-current-password">
-                    <span>Current password</span>
-                    <input
-                      autoComplete="current-password"
-                      id="account-current-password"
-                      onChange={(event) => setCurrentPassword(event.target.value)}
-                      required
-                      type="password"
-                      value={currentPassword}
-                    />
-                  </label>
+                  <PasswordField
+                    autoComplete="current-password"
+                    id="account-current-password"
+                    label="Current password"
+                    onChange={setCurrentPassword}
+                    required
+                    value={currentPassword}
+                  />
 
                   {recoveryError && (
                     <p className="form-error" role="alert">{recoveryError}</p>
@@ -1198,6 +1267,24 @@ function Studio({ user, onSignOut }: { user: User; onSignOut: () => void }) {
                         src={mediaUrl(result.media_url)}
                       />
                     ))}
+                  {result.media_url && (
+                    <div className="generated-media-actions">
+                      <button
+                        className="button button-secondary download-button"
+                        disabled={downloadingMedia}
+                        onClick={handleDownloadMedia}
+                        type="button"
+                      >
+                        <Download aria-hidden="true" size={16} />
+                        {downloadingMedia
+                          ? 'Preparing download…'
+                          : `Download ${resultImage ? 'image' : 'voice'}`}
+                      </button>
+                    </div>
+                  )}
+                  {downloadError && (
+                    <p className="form-error download-error" role="alert">{downloadError}</p>
+                  )}
                 </section>
               )}
             </section>

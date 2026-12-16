@@ -395,6 +395,10 @@ a {
   font-weight: 700;
 }
 
+.field-label {
+  color: var(--ink);
+}
+
 .field input,
 .field textarea,
 .field select {
@@ -414,6 +418,36 @@ a {
 .field select {
   min-height: 48px;
   padding: 0 13px;
+}
+
+.password-input-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.password-input-wrap input {
+  padding-right: 48px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  transform: translateY(-50%);
+}
+
+.password-toggle:hover {
+  background: var(--green-50);
+  color: var(--green-800);
 }
 
 .field textarea {
@@ -1220,6 +1254,21 @@ a {
   margin-top: 14px;
 }
 
+.generated-media-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.download-button {
+  min-height: 42px;
+  font-size: 12px;
+}
+
+.download-error {
+  margin-top: 10px;
+}
+
 .right-rail {
   display: flex;
   flex-direction: column;
@@ -1644,12 +1693,12 @@ a {
     flex-direction: column;
     align-items: stretch;
     justify-content: flex-start;
-    padding: 24px;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom));
   }
 
   .auth-mobile-brand {
     display: block;
-    margin-bottom: clamp(54px, 11vh, 92px);
+    margin-bottom: clamp(32px, 8vh, 60px);
   }
 
   .auth-mobile-brand .brand-lockup {
@@ -1666,6 +1715,11 @@ a {
 
   .auth-form-wrap {
     margin: 0 auto;
+    padding: 22px 19px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--white);
+    box-shadow: 0 12px 32px rgb(22 57 38 / 6%);
   }
 
   .auth-form-wrap h2 {
@@ -1719,7 +1773,14 @@ a {
   }
 
   .mobile-nav a {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
     font-size: 10px;
+  }
+
+  .mobile-signout {
+    min-height: 40px;
   }
 
   .topbar-profile {
@@ -1742,7 +1803,7 @@ a {
   }
 
   .welcome-copy h1 {
-    font-size: 26px;
+    font-size: clamp(22px, 6vw, 26px);
     letter-spacing: -1px;
   }
 
@@ -1775,6 +1836,14 @@ a {
     padding: 19px 16px;
   }
 
+  .recovery-setup-actions {
+    flex-direction: column-reverse;
+  }
+
+  .recovery-setup-actions .button {
+    width: 100%;
+  }
+
   .card-heading h2 {
     font-size: 18px;
   }
@@ -1786,31 +1855,30 @@ a {
   }
 
   .creation-tabs {
-    gap: 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
     margin: 20px 0;
   }
 
   .creation-tab {
-    min-height: 59px;
-    flex-direction: column;
-    justify-content: center;
-    gap: 5px;
-    padding: 7px 4px;
-    text-align: center;
+    min-height: 62px;
+    gap: 9px;
+    padding: 8px 9px;
   }
 
   .tab-icon {
-    width: 29px;
-    height: 29px;
+    width: 32px;
+    height: 32px;
   }
 
   .tab-icon svg {
-    width: 16px;
-    height: 16px;
+    width: 17px;
+    height: 17px;
+    flex: 0 0 auto;
   }
 
   .tab-copy {
-    align-items: center;
+    align-items: flex-start;
   }
 
   .tab-copy strong {
@@ -1818,12 +1886,14 @@ a {
   }
 
   .tab-copy small {
-    display: none;
+    display: block;
+    max-width: 100%;
+    font-size: 8px;
   }
 
   .tab-check {
-    top: 4px;
-    right: 4px;
+    top: 3px;
+    right: 3px;
   }
 
   .tab-check svg {
@@ -1852,6 +1922,15 @@ a {
 
   .generate-button {
     width: 100%;
+  }
+
+  .generated-media-actions {
+    justify-content: flex-start;
+  }
+
+  .download-button {
+    width: 100%;
+    min-height: 46px;
   }
 
   .right-rail {

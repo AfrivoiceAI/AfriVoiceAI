@@ -1,14 +1,18 @@
 from pathlib import Path
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pymongo.errors import PyMongoError
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from app.core.config import settings
 from app.db.mongo import ensure_indexes,ping
 from app.api.routes import auth,generations,feedback
+logger = logging.getLogger(__name__)
 Path('uploads').mkdir(exist_ok=True)
 limiter=Limiter(key_func=get_remote_address,default_limits=[])
 app=FastAPI(title=settings.app_name,version='0.1.0')
@@ -20,7 +24,11 @@ app.add_middleware(CORSMiddleware,allow_origins=settings.cors_origins_list,allow
 app.mount('/media',StaticFiles(directory='uploads'),name='media')
 app.include_router(auth.router,prefix=settings.api_prefix); app.include_router(generations.router,prefix=settings.api_prefix); app.include_router(feedback.router,prefix=settings.api_prefix)
 @app.on_event('startup')
-def startup(): ensure_indexes()
+def startup():
+    try:
+        ensure_indexes()
+    except PyMongoError as exc:
+        logger.error("MongoDB is unavailable during startup; database-backed requests will fail", exc_info=exc)
 @app.get('/health')
 def health():
     try: ping(); return {'status':'ok','database':'connected'}
