@@ -9,6 +9,7 @@ AfriVoiceAI is an early-stage creative workspace for African creators. It combin
 | Area | Current implementation |
 | --- | --- |
 | Web client | React, TypeScript, Vite; registration/sign-in, creator workspace, generation form, recent history and monthly usage display |
+| Analytics | Vercel Web Analytics is enabled and wired into the frontend. After deploying, view aggregate pageviews, visitors, routes, referrers, countries, device types, browsers and operating systems in the project's Analytics tab; it does not identify individual visitors |
 | API | FastAPI; health check, authentication, generations, usage, feedback and consent endpoints |
 | Persistence | MongoDB collections for users, generations and feedback; unique email and history indexes |
 | Authentication | Email/password, Argon2 password hashing, JWT bearer tokens, and user-defined recovery questions with hashed answers; email reset remains available for accounts not yet enrolled |
